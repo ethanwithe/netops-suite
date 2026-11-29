@@ -18,6 +18,7 @@ import NavGuard from "./NavGuard";
 // Bit se carga aparte, después de que la pantalla ya apareció
 const Mascot = lazy(() => import("../mascot/Mascot"));
 import AnnouncementBar from "./AnnouncementBar";
+import RetentionBanner from "./RetentionBanner";
 import Backdrop from "./Backdrop";
 import TabBar, { TabGroup } from "./TabBar";
 import { initLiquid } from "../liquid";
@@ -43,6 +44,10 @@ const TITLES: Record<string, string> = {
   "/panel": "Panel",
   "/perfil": "Mi perfil",
   "/agenda": "Agenda",
+  "/owner": "Panel del dueño",
+  "/contrata": "Mi contrata",
+  "/escanear": "Escanear documentos",
+  "/archivos": "Archivos",
   "/admin/usuarios": "Usuarios",
   "/admin/clientes": "Clientes de todos",
   "/admin/actividad": "Actividad",
@@ -151,7 +156,7 @@ export default function Layout() {
   };
 
   const tabGroups: TabGroup[] = [
-    { id: "pn", label: "Panel", prefixes: ["/panel", "/perfil", "/agenda"], items: [{ to: "/panel", label: "Panel" }, { to: "/agenda", label: "Agenda" }, { to: "/perfil", label: "Mi perfil" }] },
+    { id: "pn", label: "Panel", prefixes: ["/panel", "/perfil", "/agenda", "/escanear", "/archivos"], items: [{ to: "/panel", label: "Panel" }, { to: "/agenda", label: "Agenda" }, ...(can(me, "escanear") ? [{ to: "/escanear", label: "Escanear" }] : []), ...(can(me, "archivos") ? [{ to: "/archivos", label: "Archivos" }] : []), { to: "/perfil", label: "Mi perfil" }] },
     ...(can(me, "grafica") ? [{ id: "gr", label: "Gráfica", prefixes: ["/grafica"], items: grSub }] : []),
     ...(can(me, "plantillas") ? [{ id: "tl", label: "Plantillas", prefixes: ["/plantillas"], items: [{ to: "/plantillas", label: "Plantillas" }] }] : []),
     ...(can(me, "checklist") ? [{ id: "ck", label: "CheckList", prefixes: ["/checklist"], items: ckSub }] : []),
@@ -216,9 +221,25 @@ export default function Layout() {
           <NavLink to="/agenda" className={({ isActive }) => link(isActive)}>
             <span><span className="block">Agenda</span><span className="block text-[11px] font-normal opacity-60">Recordatorios y tareas</span></span>
           </NavLink>
+          {can(me, "archivos") && (
+            <NavLink to="/archivos" className={({ isActive }) => link(isActive)}>
+              <span><span className="block">Archivos</span><span className="block text-[11px] font-normal opacity-60">Carpetas por año, mes y cliente</span></span>
+            </NavLink>
+          )}
+          {can(me, "escanear") && (
+            <NavLink to="/escanear" className={({ isActive }) => link(isActive)}>
+              <span><span className="block">Escanear documentos</span><span className="block text-[11px] font-normal opacity-60">Actas a PDF con nombre automático</span></span>
+            </NavLink>
+          )}
           <NavLink to="/perfil" className={({ isActive }) => link(isActive)}>
             <span><span className="block">Mi perfil</span><span className="block text-[11px] font-normal opacity-60">Datos, foto y contraseña</span></span>
           </NavLink>
+          {me?.role !== "owner" && me?.tenant && (
+            <NavLink to="/contrata" className={({ isActive }) => link(isActive)}><span><span className="block">Mi contrata</span><span className="block text-[11px] font-normal opacity-60">Licencia y guardado de datos</span></span></NavLink>
+          )}
+          {me?.role === "owner" && (
+            <NavLink to="/owner" className={({ isActive }) => link(isActive)}><span><span className="block">Panel del dueño</span><span className="block text-[11px] font-normal opacity-60">Contratas y licencias</span></span></NavLink>
+          )}
           {me?.is_admin && (
             <>
               <div className="side-group">Administración</div>
@@ -310,6 +331,12 @@ export default function Layout() {
           </div>
         )}
         <AnnouncementBar />
+        <RetentionBanner />
+        {me?.tenant && me.tenant.days_left != null && me.tenant.days_left <= 7 && me.tenant.days_left >= 0 && (
+          <div className="mx-4 mt-2 rounded border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs text-amber-800">
+            La licencia de {me.tenant.name} vence en {me.tenant.days_left < 1 ? "menos de 1 día" : `${Math.ceil(me.tenant.days_left)} día(s)`}. {me.role === "superadmin" ? "Solicita su renovación al dueño de la aplicación." : "Avisa a tu superadministrador."}
+          </div>
+        )}
         <main ref={mainRef} className="flex-1 overflow-y-auto overflow-x-hidden">
           <div key={pathname} className="view-enter page-pad w-full max-lg:pb-28">
             <Suspense fallback={<div className="flex justify-center py-16"><Spinner className="h-7 w-7 text-brand-600" /></div>}><Outlet /></Suspense>

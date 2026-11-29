@@ -11,6 +11,7 @@ from collections import Counter, defaultdict
 from sqlalchemy.orm import Session
 
 from app import models
+from app.services import tenancy
 from app.services import client_access as ca
 
 REPORTS = {
@@ -38,7 +39,7 @@ def find_user(db: Session, ref: str):
     r = _n(ref)
     if not r:
         return None
-    users = db.query(models.User).all()
+    users = tenancy.users_q(db).all()
     for u in users:
         if _n(u.username) == r or _n(u.full_name) == r:
             return u
@@ -59,6 +60,9 @@ def _since(days: int) -> dt.datetime:
 
 def _logs(db: Session, days: int, user_id: str | None = None):
     q = db.query(models.ActivityLog).filter(models.ActivityLog.at >= _since(days))
+    ids = tenancy.scope_ids(db)
+    if ids is not None:
+        q = q.filter(models.ActivityLog.user_id.in_(ids))
     if user_id:
         q = q.filter(models.ActivityLog.user_id == user_id)
     return q.all()
@@ -76,7 +80,7 @@ def digest(db: Session) -> str:
     logs = _logs(db, 7)
     by = Counter(l.user_id for l in logs)
     rows = []
-    for u in db.query(models.User).order_by(models.User.created_at).limit(60).all():
+    for u in tenancy.users_q(db).order_by(models.User.created_at).limit(60).all():
         p = db.get(models.BitProfile, u.id)
         likes = "; ".join((p.facts or [])[:6]) if p else ""
         last = u.last_login.strftime("%Y-%m-%d %H:%M UTC") if u.last_login else "nunca"
@@ -93,7 +97,7 @@ def build(db: Session, kind: str, params: dict) -> dict | None:
     user = find_user(db, params["user"]) if params.get("user") else None
     if params.get("user") and not user:
         return {"title": "No encontré a ese usuario", "type": "table", "columns": ["Aviso"], "rows": [[f"No hay un usuario claro para «{params['user']}»."]]}
-    names = {u.id: label(u) for u in db.query(models.User).all()}
+    names = {u.id: label(u) for u in tenancy.users_q(db).all()}
 
     if kind == "actividad_usuarios":
         c = Counter(l.user_id for l in _logs(db, days) if l.user_id)
@@ -115,7 +119,7 @@ def build(db: Session, kind: str, params: dict) -> dict | None:
                 "labels": [k for k, _ in top], "series": [{"name": "Veces", "values": [v for _, v in top]}]}
 
     if kind == "clientes_usuarios":
-        rows = sorted(((label(u), round(ca.points_for(db, u.id, year=year), 2), ca.count_clients(db, u.id)) for u in db.query(models.User).all()), key=lambda r: -r[1])[:15]
+        rows = sorted(((label(u), round(ca.points_for(db, u.id, year=year), 2), ca.count_clients(db, u.id)) for u in tenancy.users_q(db).all()), key=lambda r: -r[1])[:15]
         return {"title": f"Puntos por usuario · {year}", "type": "bar", "unit": "puntos",
                 "labels": [r[0] for r in rows], "series": [{"name": "Puntos", "values": [r[1] for r in rows]}]}
 
@@ -141,7 +145,7 @@ def build(db: Session, kind: str, params: dict) -> dict | None:
             elif l.action == "login_fallido":
                 bad[l.user_id] += 1
         rows = []
-        for u in db.query(models.User).all():
+        for u in tenancy.users_q(db).all():
             rows.append([label(u), ok.get(u.id, 0), bad.get(u.id, 0), u.last_login.strftime("%d/%m/%Y %H:%M") if u.last_login else "nunca"])
         rows.sort(key=lambda r: -r[1])
         return {"title": f"Ingresos al sistema · últimos {days} días (hora UTC)", "type": "table", "columns": ["Usuario", "Ingresos", "Fallidos", "Último ingreso"], "rows": rows[:30]}
@@ -166,7 +170,7 @@ def build(db: Session, kind: str, params: dict) -> dict | None:
 
     # resumen (por defecto)
     now = dt.datetime.utcnow()
-    users = db.query(models.User).all()
+    users = tenancy.users_q(db).all()
     logs7 = _logs(db, 7)
     active = len({l.user_id for l in logs7 if l.user_id})
     total_clients = db.query(models.Client).filter(models.Client.deleted_at.is_(None)).count()

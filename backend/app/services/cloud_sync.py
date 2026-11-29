@@ -188,6 +188,8 @@ def _mirror_user(db, data: dict, password: str) -> models.User:
     u.password_hash = security.hash_password(password)
     u.active, u.must_change_password = True, False
     db.commit()
+    from app.services import tenancy
+    tenancy.mirror_tenant(db, data.get("tenant"), u)
     return u
 
 

@@ -1,0 +1,281 @@
+"""
+owner.py
+Panel del dueño de la aplicación: crea contratas, les da licencia por horas/días/meses/años, elige sus funciones, tiempo de
+guardado y colores, y administra los usuarios de cada una (superadmin, admin, usuario). Solo el rol «owner».
+"""
+import datetime as dt
+import re
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
+
+from app import models
+from app.auth import current_user, log_activity
+from app.database import get_db
+from app.routers.admin import _admin_row
+from app.services import client_access as ca
+from app.services import security, tenancy
+
+router = APIRouter(prefix="/api/owner", tags=["owner"])
+_USER = re.compile(r"^[a-z0-9._-]{3,40}$")
+_COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
+
+
+def owner_user(user: models.User = Depends(current_user)) -> models.User:
+    if user.role != "owner":
+        raise HTTPException(403, "Solo el dueño de la aplicación puede hacer esto.")
+    return user
+
+
+class LicenseIn(BaseModel):
+    amount: int = Field(ge=1, le=100000)
+    unit: str = "days"           # hours | days | months | years
+    mode: str = "extend"         # extend (suma al vencimiento actual) | from_now (desde ahora)
+
+
+class TenantIn(BaseModel):
+    name: str = Field(min_length=2, max_length=80)
+    active: bool = True
+    features: list[str] | None = None      # None = todas
+    retention_days: int = Field(default=0, ge=0, le=36500)
+    theme: dict[str, str] = {}
+    notes: str = Field(default="", max_length=1000)
+    license: LicenseIn | None = None       # vacío = sin vencimiento
+    admin_username: str = ""
+    admin_password: str = Field(default="", max_length=100)
+    admin_name: str = ""
+
+
+def _theme(t: dict) -> dict:
+    out = {}
+    for k in ("primary", "accent", "header"):
+        v = (t or {}).get(k, "")
+        if v:
+            if not _COLOR.match(v):
+                raise HTTPException(400, f"Color no válido en «{k}»: usa #RRGGBB.")
+            out[k] = v
+    return out
+
+
+def _feats(f):
+    if f is None:
+        return None
+    bad = [x for x in f if x not in security.FEATURES]
+    if bad:
+        raise HTTPException(400, "Función no válida: " + ", ".join(bad))
+    return list(dict.fromkeys(f))
+
+
+def _apply_license(t: models.Tenant, lic: LicenseIn):
+    if lic.unit not in tenancy.UNITS:
+        raise HTTPException(400, "Unidad no válida (hours, days, months, years).")
+    now = dt.datetime.utcnow()
+    base = t.license_until if (lic.mode == "extend" and t.license_until and t.license_until > now) else now
+    t.license_until = tenancy.add_period(base, lic.amount, lic.unit)
+
+
+def _tenant(db: Session, tid: str) -> models.Tenant:
+    t = db.get(models.Tenant, tid)
+    if not t:
+        raise HTTPException(404, "La contrata no existe.")
+    return t
+
+
+def _new_user(db: Session, t: models.Tenant, username: str, password: str, role: str, full_name: str = "", must_change: bool = True):
+    username = username.strip().lower()
+    if not _USER.match(username):
+        raise HTTPException(400, "Usuario: 3 a 40 caracteres, solo letras, números, punto, guion y guion bajo.")
+    if len(password) < 8:
+        raise HTTPException(400, "La contraseña debe tener al menos 8 caracteres.")
+    if role not in security.ROLES:
+        raise HTTPException(400, "Rol no válido.")
+    if db.query(models.User).filter(models.User.username == username).first():
+        raise HTTPException(409, "Ese usuario ya existe.")
+    u = models.User(username=username, password_hash=security.hash_password(password), role=role,
+                    full_name=full_name.strip(), tenant_id=t.id, must_change_password=must_change)
+    db.add(u)
+    return u
+
+
+@router.get("/dashboard")
+def dashboard(_: models.User = Depends(owner_user), db: Session = Depends(get_db)):
+    tenants = db.query(models.Tenant).order_by(models.Tenant.created_at).all()
+    rows = [tenancy.tenant_out(db, t) for t in tenants]
+    day = dt.datetime.utcnow() - dt.timedelta(hours=24)
+    return {
+        "contratas": len(rows),
+        "activas": sum(1 for r in rows if r["active"] and not r["problem"]),
+        "vencidas": sum(1 for r in rows if r["problem"]),
+        "por_vencer": sum(1 for r in rows if r["days_left"] is not None and 0 <= r["days_left"] <= 7),
+        "usuarios": sum(r["users"] for r in rows),
+        "clientes": sum(r["clients"] for r in rows),
+        "conectados_24h": db.query(models.User).filter(models.User.last_login >= day, models.User.role != "owner").count(),
+        "actividad_24h": db.query(models.ActivityLog).filter(models.ActivityLog.at >= day).count(),
+        "tenants": rows,
+    }
+
+
+@router.get("/features")
+def features(_: models.User = Depends(owner_user)):
+    return [{"key": k, "label": v} for k, v in security.FEATURES.items()]
+
+
+@router.post("/tenants")
+def create_tenant(p: TenantIn, actor: models.User = Depends(owner_user), db: Session = Depends(get_db)):
+    name = p.name.strip()
+    if db.query(models.Tenant).filter(models.Tenant.name == name).first():
+        raise HTTPException(409, "Ya existe una contrata con ese nombre.")
+    t = models.Tenant(name=name, active=p.active, features=_feats(p.features), retention_days=p.retention_days,
+                      theme=_theme(p.theme), notes=p.notes)
+    if p.license:
+        _apply_license(t, p.license)
+    db.add(t)
+    db.flush()
+    if p.admin_username:
+        _new_user(db, t, p.admin_username, p.admin_password, "superadmin", p.admin_name or "Super administrador")
+    db.commit()
+    log_activity(db, actor, "contrata_creada", name)
+    return tenancy.tenant_out(db, t)
+
+
+@router.put("/tenants/{tid}")
+def update_tenant(tid: str, p: TenantIn, actor: models.User = Depends(owner_user), db: Session = Depends(get_db)):
+    t = _tenant(db, tid)
+    name = p.name.strip()
+    if db.query(models.Tenant).filter(models.Tenant.name == name, models.Tenant.id != t.id).first():
+        raise HTTPException(409, "Ya existe una contrata con ese nombre.")
+    t.name, t.active, t.features = name, p.active, _feats(p.features)
+    t.retention_days, t.theme, t.notes = p.retention_days, _theme(p.theme), p.notes
+    if not p.active:     # suspender cierra las sesiones de todos
+        for u in db.query(models.User).filter(models.User.tenant_id == t.id).all():
+            u.token_version = (u.token_version or 0) + 1
+    db.commit()
+    from app import auth
+    auth.clear_auth_cache()
+    log_activity(db, actor, "contrata_editada", name)
+    return tenancy.tenant_out(db, t)
+
+
+@router.post("/tenants/{tid}/license")
+def set_license(tid: str, p: LicenseIn, actor: models.User = Depends(owner_user), db: Session = Depends(get_db)):
+    t = _tenant(db, tid)
+    _apply_license(t, p)
+    db.commit()
+    from app import auth
+    auth.clear_auth_cache()
+    log_activity(db, actor, "licencia_renovada", f"{t.name}: hasta {t.license_until.isoformat()}Z")
+    return tenancy.tenant_out(db, t)
+
+
+@router.delete("/tenants/{tid}/license")
+def clear_license(tid: str, actor: models.User = Depends(owner_user), db: Session = Depends(get_db)):
+    t = _tenant(db, tid)
+    t.license_until = None
+    db.commit()
+    from app import auth
+    auth.clear_auth_cache()
+    log_activity(db, actor, "licencia_sin_vencimiento", t.name)
+    return tenancy.tenant_out(db, t)
+
+
+# ---------------------------------------------------------------- usuarios de cada contrata
+class OwnerUserIn(BaseModel):
+    username: str
+    password: str = Field(max_length=100)
+    role: str = "user"
+    full_name: str = Field(default="", max_length=120)
+
+
+@router.get("/tenants/{tid}/users")
+def tenant_users(tid: str, _: models.User = Depends(owner_user), db: Session = Depends(get_db)):
+    t = _tenant(db, tid)
+    out = []
+    for u in db.query(models.User).filter(models.User.tenant_id == t.id).order_by(models.User.created_at).all():
+        d = _admin_row(u)
+        d["clients"] = ca.count_clients(db, u.id)
+        out.append(d)
+    return out
+
+
+@router.post("/tenants/{tid}/users")
+def tenant_add_user(tid: str, p: OwnerUserIn, actor: models.User = Depends(owner_user), db: Session = Depends(get_db)):
+    t = _tenant(db, tid)
+    u = _new_user(db, t, p.username, p.password, p.role, p.full_name)
+    db.commit()
+    log_activity(db, actor, "usuario_creado", f"{u.username} ({u.role}) en {t.name}")
+    return _admin_row(u)
+
+
+class PwIn(BaseModel):
+    password: str = Field(min_length=8, max_length=100)
+
+
+@router.post("/tenants/{tid}/users/{uid}/password")
+def tenant_user_password(tid: str, uid: str, p: PwIn, actor: models.User = Depends(owner_user), db: Session = Depends(get_db)):
+    u = db.get(models.User, uid)
+    if not u or u.tenant_id != tid:
+        raise HTTPException(404, "El usuario no existe en esa contrata.")
+    u.password_hash = security.hash_password(p.password)
+    u.must_change_password = True
+    u.token_version = (u.token_version or 0) + 1
+    db.commit()
+    log_activity(db, actor, "password_restablecida", u.username)
+    return {"ok": True}
+
+
+@router.get("/tenants/{tid}/activity")
+def tenant_activity(tid: str, limit: int = 100, _: models.User = Depends(owner_user), db: Session = Depends(get_db)):
+    t = _tenant(db, tid)
+    ids = [u.id for u in db.query(models.User).filter(models.User.tenant_id == t.id).all()]
+    rows = db.query(models.ActivityLog).filter(models.ActivityLog.user_id.in_(ids)).order_by(models.ActivityLog.at.desc()).limit(max(1, min(limit, 500))).all() if ids else []
+    return [{"id": r.id, "username": r.username, "action": r.action, "detail": r.detail, "at": r.at.isoformat() + "Z"} for r in rows]
+
+
+# ---------------------------------------------------------------- solicitudes de las contratas
+@router.get("/requests")
+def requests_list(status: str = "pending", _: models.User = Depends(owner_user), db: Session = Depends(get_db)):
+    q = db.query(models.TenantRequest).filter(models.TenantRequest.to_level == "owner")
+    if status:
+        q = q.filter(models.TenantRequest.status == status)
+    names = {t.id: t.name for t in db.query(models.Tenant).all()}
+    out = []
+    for r in q.order_by(models.TenantRequest.created_at.desc()).limit(200).all():
+        out.append({"id": r.id, "tenant": names.get(r.tenant_id, ""), "tenant_id": r.tenant_id, "from_name": r.from_name, "kind": r.kind,
+                    "days": r.days, "message": r.message, "status": r.status, "answer": r.answer,
+                    "created_at": r.created_at.isoformat() + "Z"})
+    return out
+
+
+class OwnerDecideIn(BaseModel):
+    action: str                     # approve | reject
+    days: int | None = Field(default=None, ge=0, le=36500)   # días a sumar (por defecto los pedidos)
+    answer: str = Field(default="", max_length=500)
+
+
+@router.post("/requests/{rid}/decide")
+def request_decide(rid: str, p: OwnerDecideIn, actor: models.User = Depends(owner_user), db: Session = Depends(get_db)):
+    r = db.get(models.TenantRequest, rid)
+    if not r or r.to_level != "owner":
+        raise HTTPException(404, "La solicitud no existe.")
+    if r.status != "pending":
+        raise HTTPException(409, "Ya fue respondida.")
+    if p.action not in ("approve", "reject"):
+        raise HTTPException(400, "Acción no válida.")
+    if p.action == "approve" and r.kind == "retention":
+        t = _tenant(db, r.tenant_id)
+        t.retention_days = (t.retention_days or 0) + (p.days if p.days is not None else r.days)
+    r.status = "approved" if p.action == "approve" else "rejected"
+    r.decided_by, r.answer, r.decided_at = actor.id, p.answer.strip(), dt.datetime.utcnow()
+    db.commit()
+    log_activity(db, actor, "solicitud_" + p.action, f"{r.from_name}: {r.kind} {r.days} d")
+    return {"ok": True}
+
+
+@router.post("/purge")
+def purge_now(actor: models.User = Depends(owner_user), db: Session = Depends(get_db)):
+    """Borra ahora lo que ya pasó su tiempo de guardado (también corre solo cada 6 horas)."""
+    from app.services import retention
+    res = retention.purge_all(db)
+    log_activity(db, actor, "purga_manual", str(res))
+    return res

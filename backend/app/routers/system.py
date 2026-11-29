@@ -22,6 +22,7 @@ from app import models
 from app.auth import current_user, log_activity
 from app.config import OUTPUTS_DIR, UPLOADS_DIR
 from app.database import get_db
+from app.services import tenancy
 from app.services import security
 
 router = APIRouter(tags=["sistema"])
@@ -31,6 +32,13 @@ def super_user(user: models.User = Depends(current_user)) -> models.User:
     if user.role != "superadmin":
         raise HTTPException(403, "Solo el superadmin puede hacer esto.")
     return user
+
+
+def _mine_clients(db) -> set:
+    """Clientes de la contrata de quien pide (con la base completa si es el dueño)."""
+    ids = tenancy.scope_ids(db)
+    rows = db.query(models.ClientShare).all()
+    return {r.client_id for r in rows if ids is None or r.user_id in ids}
 
 
 def _now() -> dt.datetime:
@@ -84,8 +92,8 @@ def _dir_stats(path: str) -> dict:
 @router.get("/api/admin/sistema/estado")
 def estado(_: models.User = Depends(super_user), db: Session = Depends(get_db)):
     day = _now() - dt.timedelta(hours=24)
-    users = db.query(models.User)
-    roles = {r: n for r, n in db.query(models.User.role, func.count()).group_by(models.User.role).all()}
+    users = tenancy.users_q(db)
+    roles = {r: n for r, n in db.query(models.User.role, func.count()).filter(models.User.id.in_([x.id for x in users.all()])).group_by(models.User.role).all()}
     env = lambda *k: any(bool(os.getenv(x, "").strip()) for x in k)  # noqa: E731
     disk = shutil.disk_usage(str(UPLOADS_DIR))
     return {
@@ -155,7 +163,7 @@ def masivo(p: BulkIn, actor: models.User = Depends(super_user), db: Session = De
     if p.action == "permiso" and p.feature not in security.FEATURES:
         raise HTTPException(400, "Función no válida.")
     n = 0
-    for u in db.query(models.User).filter(models.User.id.in_(p.user_ids)).all():
+    for u in tenancy.users_q(db).filter(models.User.id.in_(p.user_ids)).all():
         if u.id == actor.id and p.action in ("desactivar",):
             continue                                   # no se puede dejar sin acceso a sí mismo
         if p.action == "activar":
@@ -176,7 +184,7 @@ def masivo(p: BulkIn, actor: models.User = Depends(super_user), db: Session = De
 def cerrar_todas(actor: models.User = Depends(super_user), db: Session = Depends(get_db)):
     """Cierra la sesión de todos (menos la tuya)."""
     n = 0
-    for u in db.query(models.User).filter(models.User.id != actor.id).all():
+    for u in tenancy.users_q(db).filter(models.User.id != actor.id).all():
         u.token_version = (u.token_version or 0) + 1; n += 1
     db.commit()
     log_activity(db, actor, "sesiones_cerradas_todas", f"{n} usuario(s)")
@@ -189,15 +197,16 @@ def cerrar_todas(actor: models.User = Depends(super_user), db: Session = Depends
 def respaldo(actor: models.User = Depends(super_user), db: Session = Depends(get_db)):
     """JSON con usuarios (sin contraseñas), clientes, participantes y ventanas guardadas."""
     iso = lambda d: d.isoformat() + "Z" if d else None  # noqa: E731
+    mine = _mine_clients(db)
     data = {
         "generado": _now().isoformat() + "Z", "por": actor.username,
         "usuarios": [{"id": u.id, "usuario": u.username, "rol": u.role, "nombre": u.full_name, "correo": u.email, "activo": u.active,
                       "permisos": u.permissions or {}, "vigencia": [u.valid_from, u.valid_until, u.daily_start, u.daily_end]}
-                     for u in db.query(models.User).all()],
+                     for u in tenancy.users_q(db).all()],
         "clientes": [{"id": c.id, "sot": c.sot, "nombre": c.nombre, "fecha": c.fecha, "cid": c.cid, "proy": c.proy, "contrata": c.contrata,
                       "datos": c.datos, "reportes": c.reportes, "owner": c.owner_id, "borrado": iso(c.deleted_at)}
-                     for c in db.query(models.Client).all()],
-        "participantes": [{"cliente": s.client_id, "usuario": s.user_id} for s in db.query(models.ClientShare).all()],
+                     for c in db.query(models.Client).all() if c.id in mine],
+        "participantes": [{"cliente": s.client_id, "usuario": s.user_id} for s in db.query(models.ClientShare).all() if s.client_id in mine],
         "ventanas": [{"cliente": w.client_id, "clave": w.key, "etiqueta": w.label, "ruta": w.route, "estado": w.state, "actualizada": iso(w.updated_at)}
                      for w in db.query(models.UserWorkspace).all()],
     }

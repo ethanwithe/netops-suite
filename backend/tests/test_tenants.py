@@ -1,0 +1,274 @@
+"""Contratas: el dueño las crea, les da licencia, y cada una ve solo lo suyo."""
+import datetime as dt
+import uuid
+
+from fastapi.testclient import TestClient
+
+
+def _login(user, pw):
+    from app.main import app
+    c = TestClient(app)
+    r = c.post("/api/auth/login", json={"username": user, "password": pw}, headers={"x-client": "native"})
+    return c, r
+
+
+def _owner(client):
+    from app import models
+    from app.database import SessionLocal
+    from app.services import security
+    db = SessionLocal()
+    try:
+        o = db.query(models.User).filter(models.User.role == "owner").first()
+        assert o and o.tenant_id is None
+        o.password_hash = security.hash_password("owner-pass-123")
+        o.must_change_password = False
+        db.commit()
+        name = o.username
+    finally:
+        db.close()
+    c, r = _login(name, "owner-pass-123")
+    assert r.status_code == 200, r.text
+    c.headers.update({"Authorization": "Bearer " + r.json()["token"]})
+    return c
+
+
+def test_existentes_quedan_en_la_contrata_original(client):
+    me = client.get("/api/auth/me").json()
+    assert me["tenant"]["name"] == "Witlink S.A.C."
+    assert me["role"] == "superadmin"
+
+
+def test_licencia_y_aislamiento(client):
+    o = _owner(client)
+    name = "Contrata " + uuid.uuid4().hex[:6]
+    r = o.post("/api/owner/tenants", json={
+        "name": name, "license": {"amount": 2, "unit": "hours"}, "retention_days": 30,
+        "features": ["checklist"], "theme": {"primary": "#ff0000"},
+        "admin_username": "sa" + uuid.uuid4().hex[:6], "admin_password": "clave-larga-1"})
+    assert r.status_code == 200, r.text
+    t = r.json()
+    assert 0 < t["days_left"] < 1 and t["users"] == 1 and t["features"] == ["checklist"]
+    users = o.get(f"/api/owner/tenants/{t['id']}/users").json()
+    sa = users[0]["username"]
+
+    sac, lr = _login(sa, "clave-larga-1")
+    assert lr.status_code == 200, lr.text
+    sac.headers.update({"Authorization": "Bearer " + lr.json()["token"]})
+    me = sac.get("/api/auth/me").json()
+    assert me["tenant"]["name"] == name and me["tenant"]["theme"]["primary"] == "#ff0000"
+    assert me["permissions"]["checklist"] is True and me["permissions"]["fotografico"] is False
+
+    # solo ve a los de su contrata
+    mine = {u["username"] for u in sac.get("/api/admin/users").json()}
+    assert mine == {sa}
+    # crea un usuario: queda en su contrata y la otra no lo ve
+    cr = sac.post("/api/admin/users", json={"username": "u" + uuid.uuid4().hex[:6], "password": "clave-larga-2", "role": "user"})
+    assert cr.status_code == 200, cr.text
+    assert cr.json()["username"] not in {u["username"] for u in client.get("/api/admin/users").json()}
+    # y no puede tocar a un usuario de otra contrata
+    other = client.get("/api/admin/users").json()[0]["id"]
+    assert sac.post(f"/api/admin/users/{other}/logout").status_code == 404
+    # una contrata no puede crear dueños ni entrar al panel del dueño
+    assert sac.get("/api/owner/dashboard").status_code == 403
+
+    # licencia vencida bloquea el acceso
+    from app import models
+    from app.database import SessionLocal
+    db = SessionLocal()
+    try:
+        tt = db.get(models.Tenant, t["id"])
+        tt.license_until = dt.datetime.utcnow() - dt.timedelta(minutes=1)
+        db.commit()
+    finally:
+        db.close()
+    from app import auth
+    auth.clear_auth_cache()
+    assert sac.get("/api/auth/me").status_code in (401, 403)
+    _, bad = _login(sa, "clave-larga-1")
+    assert bad.status_code == 403 and "venció" in bad.text
+
+    # el dueño renueva: vuelve a funcionar
+    rr = o.post(f"/api/owner/tenants/{t['id']}/license", json={"amount": 1, "unit": "months", "mode": "from_now"})
+    assert rr.status_code == 200 and rr.json()["days_left"] > 27
+    _, ok = _login(sa, "clave-larga-1")
+    assert ok.status_code == 200
+
+
+def test_dashboard_del_dueno(client):
+    o = _owner(client)
+    d = o.get("/api/owner/dashboard").json()
+    assert d["contratas"] >= 1 and d["usuarios"] >= 1 and isinstance(d["tenants"], list)
+
+
+def test_add_period():
+    from app.services.tenancy import add_period
+    b = dt.datetime(2026, 1, 31, 10)
+    assert add_period(b, 1, "months") == dt.datetime(2026, 2, 28, 10)
+    assert add_period(b, 1, "years") == dt.datetime(2027, 1, 31, 10)
+    assert add_period(b, 36, "hours") == dt.datetime(2026, 2, 1, 22)
+
+
+def test_borrado_por_tiempo_y_solicitudes(client):
+    import datetime as dt
+    from app import models
+    from app.database import SessionLocal
+    from app.services import retention, security
+    db = SessionLocal()
+    try:
+        t = models.Tenant(name="Ret " + uuid.uuid4().hex[:6], retention_days=30)
+        db.add(t); db.flush()
+        a = models.User(username="ra" + uuid.uuid4().hex[:6], password_hash=security.hash_password("x" * 10), role="admin", tenant_id=t.id)
+        db.add(a); db.flush()
+        now = dt.datetime.utcnow()
+        old = models.Client(sot="R1", nombre="viejo", owner_id=a.id, datos={"foto": "solo-del-viejo.jpg"}, created_at=now - dt.timedelta(days=40), updated_at=now - dt.timedelta(days=40))
+        soon = models.Client(sot="R2", nombre="pronto", owner_id=a.id, created_at=now - dt.timedelta(days=27), updated_at=now - dt.timedelta(days=27))
+        new = models.Client(sot="R3", nombre="nuevo", owner_id=a.id, created_at=now, updated_at=now)
+        db.add_all([old, soon, new]); db.flush()
+        for c in (old, soon, new):
+            db.add(models.ClientShare(client_id=c.id, user_id=a.id))
+        db.add(models.StoredFile(name="solo-del-viejo.jpg", kind="upload", data=b"x"))
+        db.commit()
+        s = retention.summary(db, t)
+        assert s["soon"] == 2 and s["items"][0]["sot"] == "R1"        # el viejo ya venció y el de 27 días vence en 3
+        res = retention.purge_tenant(db, t)
+        assert res["clientes"] == 1 and res["archivos"] == 1
+        assert db.get(models.StoredFile, "solo-del-viejo.jpg") is None
+        left = {c.sot for c in db.query(models.Client).filter(models.Client.owner_id == a.id).all()}
+        assert left == {"R2", "R3"}
+        t.retention_days = 0
+        db.commit()
+        assert retention.purge_tenant(db, t) == {"clientes": 0, "archivos": 0, "actividad": 0}   # 0 = no borra nada
+    finally:
+        db.close()
+
+
+def test_solicitudes_admin_superadmin_dueno(client):
+    o = _owner(client)
+    n = "Sol " + uuid.uuid4().hex[:6]
+    sa, ad, us = ("s" + uuid.uuid4().hex[:6], "a" + uuid.uuid4().hex[:6], "u" + uuid.uuid4().hex[:6])
+    t = o.post("/api/owner/tenants", json={"name": n, "retention_days": 30, "admin_username": sa, "admin_password": "clave-larga-1"}).json()
+    for u, r in ((ad, "admin"), (us, "user")):
+        assert o.post(f"/api/owner/tenants/{t['id']}/users", json={"username": u, "password": "clave-larga-1", "role": r}).status_code == 200
+
+    def cl(name):
+        c, r = _login(name, "clave-larga-1")
+        c.headers.update({"Authorization": "Bearer " + r.json()["token"]})
+        return c
+    csa, cad, cus = cl(sa), cl(ad), cl(us)
+    assert cus.post("/api/tenant/requests", json={"kind": "retention", "days": 10}).status_code == 403      # usuario: solo aviso
+    assert cus.get("/api/tenant/retention").json()["can_request"] is False
+    rq = cad.post("/api/tenant/requests", json={"kind": "retention", "days": 15, "message": "mas tiempo"})
+    assert rq.status_code == 200 and rq.json()["to_level"] == "superadmin"
+    rid = rq.json()["id"]
+    assert csa.post(f"/api/tenant/requests/{rid}/decide", json={"action": "forward"}).status_code == 200
+    pend = o.get("/api/owner/requests").json()
+    mine = [p for p in pend if p["tenant_id"] == t["id"]]
+    assert len(mine) == 1 and mine[0]["days"] == 15
+    assert o.post(f"/api/owner/requests/{mine[0]['id']}/decide", json={"action": "approve"}).status_code == 200
+    tt = [x for x in o.get("/api/owner/dashboard").json()["tenants"] if x["id"] == t["id"]][0]
+    assert tt["retention_days"] == 45
+
+
+def test_escaneo_nombre_y_guardado(client):
+    import io
+    from PIL import Image, ImageDraw
+    from app.services import scan_docs as SD
+    assert SD.build_name(SD.DEFAULT_TEMPLATE, {"tipo": "Acta de instalación", "sot": "8977867", "cliente": "Juan Pérez"}) == "Acta_de_instalacion_sot-8977867_Juan_Perez"
+    assert SD.build_name(SD.DEFAULT_TEMPLATE, {"tipo": "Acta de retiro", "sot": "", "cliente": "Ana"}) == "Acta_de_retiro_Ana"   # SOT opcional
+    assert SD.build_name("{cliente}-{tipo}", {"tipo": "X", "cliente": "Y"}) == "Y-X"
+    im = Image.new("RGB", (800, 1100), (200, 200, 190))
+    ImageDraw.Draw(im).text((100, 100), "ACTA DE PRUEBA", fill=(0, 0, 0))
+    buf = io.BytesIO(); im.save(buf, "JPEG")
+
+    def go(**kw):
+        r = client.post("/api/scan/save", data={"tipo": "Acta de instalación", "cliente": "Cliente Scan", **kw},
+                        files=[("files", ("a.jpg", buf.getvalue(), "image/jpeg")), ("files", ("b.jpg", buf.getvalue(), "image/jpeg"))])
+        assert r.status_code == 200, r.text
+        return r.json()
+    a = go(sot="SOT-5551234")
+    assert a["files"][0]["filename"] == "Acta_de_instalacion_sot-5551234_Cliente_Scan.pdf" and a["pages"] == 2
+    f = client.get(a["files"][0]["url"])
+    assert f.status_code == 200 and f.content[:5] == b"%PDF-"
+    assert a["client"]["sot"] == "5551234" and a["client"]["nombre"] == "Cliente Scan"
+    b = go(sot="5551234")                                   # otra vez: la nueva queda como actual y la anterior se conserva
+    tipos = [r["tipo"] for r in b["client"]["reportes"]]
+    assert "anterior" in tipos and tipos.count("escaneo") == 1
+    c = go()                                                # sin SOT: se crea el cliente solo por nombre
+    assert c["files"][0]["filename"] == "Acta_de_instalacion_Cliente_Scan.pdf" and c["client"]["sot"] == ""
+    p = client.put("/api/scan/prefs", json={"types": ["Acta de visita", "Mi tipo"], "template": "{cliente}_{tipo}"}).json()
+    assert p["types"] == ["Acta de visita", "Mi tipo"] and p["template"] == "{cliente}_{tipo}"
+    assert client.get("/api/scan/preview-name", params={"tipo": "Mi tipo", "cliente": "Zed"}).json()["name"] == "Zed_Mi_tipo"
+    client.put("/api/scan/prefs", json={"types": [], "template": SD.DEFAULT_TEMPLATE})
+
+
+def test_archivos_carpetas_zip_y_datos(client):
+    import io
+    import zipfile
+    from PIL import Image
+    buf = io.BytesIO(); Image.new("RGB", (300, 400), (240, 240, 240)).save(buf, "JPEG")
+    r = client.post("/api/scan/save", data={"tipo": "Acta de retiro", "sot": "7770001", "cliente": "Cliente Drive", "cid": "CID55"},
+                    files=[("files", ("a.jpg", buf.getvalue(), "image/jpeg"))])
+    assert r.status_code == 200, r.text
+    y = str(dt.date.today().year)
+    root = client.get("/api/drive/list").json()
+    assert root["level"] == "y" and any(f["name"] == y for f in root["folders"])      # superadmin: año > usuario > mes > cliente
+    users = client.get("/api/drive/list", params={"path": f"y:{y}"}).json()
+    assert users["level"] == "u"
+    up = users["folders"][0]["path"]
+    months = client.get("/api/drive/list", params={"path": up}).json()
+    assert months["level"] == "m"
+    cls = client.get("/api/drive/list", params={"path": months["folders"][0]["path"]}).json()
+    mine = [f for f in cls["folders"] if f["name"] == "SOT 7770001 CID CID55 CLIENTE DRIVE"]
+    assert mine
+    inside = client.get("/api/drive/list", params={"path": mine[0]["path"]}).json()
+    assert inside["level"] == "files" and any(f["kind"] == "escaneo" for f in inside["files"])
+    assert [d["k"] for d in inside["datos"]][:4] == ["SOT", "CID", "Cliente", "Fecha"]
+    cid = inside["client_id"]
+    txt = client.get(f"/api/drive/client/{cid}/datos", params={"fmt": "txt"})
+    assert txt.status_code == 200 and "SOT: 7770001" in txt.content.decode("utf-8-sig")
+    assert client.get(f"/api/drive/client/{cid}/datos", params={"fmt": "docx"}).content[:2] == b"PK"
+    assert client.get(f"/api/drive/client/{cid}/datos", params={"fmt": "xlsx"}).content[:2] == b"PK"
+    z = client.get("/api/drive/zip", params={"path": mine[0]["path"]})
+    assert z.status_code == 200
+    names = zipfile.ZipFile(io.BytesIO(z.content)).namelist()
+    assert any(n.endswith(".pdf") for n in names) and any(n.endswith(".xlsx") for n in names)
+    found = client.get("/api/drive/list", params={"path": f"y:{y}", "q": "drive"}).json()
+    assert found["total_clients"] >= 1
+    nothing = client.get("/api/drive/list", params={"q": "zzzz-no-existe"}).json()
+    assert nothing["folders"] == []
+
+
+def test_escaner_recorta_y_endereza(client):
+    import io
+    import json
+    from PIL import Image, ImageDraw
+    from app.services import scan_docs as SD
+    W, H = 1200, 900
+    im = Image.new("RGB", (W, H), (70, 55, 45))
+    d = ImageDraw.Draw(im)
+    quad = [(260, 120), (930, 170), (900, 800), (210, 740)]
+    d.polygon(quad, fill=(235, 235, 228))
+    for i in range(25):
+        d.line([(300, 170 + i * 24), (850, 200 + i * 24)], fill=(30, 30, 30), width=3)
+    c = SD.detect_corners(im)
+    assert c and max(abs(a[0] - x / W) + abs(a[1] - y / H) for a, (x, y) in zip(c, quad)) < 0.06
+    out, how = SD.process_page(im, "documento")
+    assert how == "auto" and out.width < W * 0.7 and out.getpixel((5, 5)) == 255      # recortada, fondo blanco
+    # sin hoja visible (texto inclinado sobre blanco): solo se endereza
+    t = Image.new("RGB", (800, 1000), (255, 255, 255))
+    td = ImageDraw.Draw(t)
+    for i in range(30):
+        td.line([(60, 100 + i * 28), (740, 100 + i * 28)], fill=(0, 0, 0), width=4)
+    t = t.rotate(5, fillcolor=(255, 255, 255))
+    assert abs(abs(SD.skew_angle(t)) - 5) <= 1 and SD.process_page(t)[1] == "enderezada"
+    # esquinas manuales cruzadas se ordenan solas
+    assert SD.order_corners([[1, 1], [0, 0], [0, 1], [1, 0]]) == [[0, 0], [1, 0], [1, 1], [0, 1]]
+    buf = io.BytesIO(); im.save(buf, "JPEG")
+    r = client.post("/api/scan/detect", files={"file": ("a.jpg", buf.getvalue(), "image/jpeg")}).json()
+    assert r["found"] and len(r["corners"]) == 4
+    pv = client.post("/api/scan/preview", data={"corners": json.dumps(r["corners"]), "modo": "bn"}, files={"file": ("a.jpg", buf.getvalue(), "image/jpeg")})
+    assert pv.status_code == 200 and pv.headers["x-crop"] == "manual" and pv.content[:2] == b"\xff\xd8"
+    s = client.post("/api/scan/save", data={"tipo": "Acta de visita", "cliente": "Cliente Recorte",
+                                            "params": json.dumps([{"corners": r["corners"], "modo": "gris", "rot": 0}])},
+                    files=[("files", ("a.jpg", buf.getvalue(), "image/jpeg"))])
+    assert s.status_code == 200 and s.json()["crops"] == ["manual"]

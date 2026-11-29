@@ -28,6 +28,8 @@ FEATURE_BY_PREFIX = [
     ("/api/export", "exportar"),
     ("/api/diagrams", "grafica"),
     ("/api/agenda", "asistente"),
+    ("/api/scan", "escanear"),
+    ("/api/drive", "archivos"),
 ]
 
 # Rutas que modifican catálogos (no son "usar" la función): piden editar_catalogos.
@@ -56,7 +58,8 @@ def user_from_token(db: Session, token: str):
     user = db.get(models.User, uid)
     if not user or user.token_version != ver:
         return None
-    return user
+    from app.services import tenancy
+    return tenancy.attach(db, user)
 
 
 def required_feature(path: str, method: str) -> str | None:
@@ -124,6 +127,7 @@ def current_user(request: Request, db: Session = Depends(get_db)) -> models.User
     user = user_from_token(db, token_from(request))
     if not user:
         raise HTTPException(401, "Inicia sesión para continuar.")
+    db.info["tenant_id"] = None if user.role == "owner" else user.tenant_id
     return user
 
 

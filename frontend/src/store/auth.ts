@@ -6,7 +6,7 @@ import { clearApiCache } from "../api/offlineCache";
 export interface Me {
   id: string;
   username: string;
-  role: "superadmin" | "admin" | "user";
+  role: "owner" | "superadmin" | "admin" | "user";
   full_name: string;
   email: string;
   phone: string;
@@ -19,6 +19,25 @@ export interface Me {
   valid_until: string;
   daily_start: string;
   daily_end: string;
+  is_owner?: boolean;
+  tenant?: { id: string; name: string; theme: { primary?: string; accent?: string; header?: string }; days_left: number | null; license_until: string; retention_days: number } | null;
+}
+
+/** «#rrggbb» -> «r g b» (así lo usan las variables de color de la interfaz). */
+const tri = (hex: string) => { const n = parseInt(hex.slice(1), 16); return `${(n >> 16) & 255} ${(n >> 8) & 255} ${n & 255}`; };
+const shade = (hex: string, k: number) => { const n = parseInt(hex.slice(1), 16); const f = (v: number) => Math.max(0, Math.min(255, Math.round(v * k))); return `${f((n >> 16) & 255)} ${f((n >> 8) & 255)} ${f(n & 255)}`; };
+
+/** Colores propios de la contrata (los pone el dueño de la app). */
+export function applyTenantTheme(theme?: { primary?: string; accent?: string; header?: string } | null): void {
+  const root = document.documentElement.style;
+  const keys = ["--btn1", "--btn2", "--btn3", "--accent", "--accent2"];
+  const ok = (v?: string) => !!v && /^#[0-9a-fA-F]{6}$/.test(v);
+  if (!ok(theme?.primary) && !ok(theme?.accent)) { keys.forEach((k) => root.removeProperty(k)); return; }
+  if (ok(theme?.primary)) {
+    root.setProperty("--btn1", shade(theme!.primary!, 1.1)); root.setProperty("--btn2", tri(theme!.primary!)); root.setProperty("--btn3", shade(theme!.primary!, 0.75));
+    root.setProperty("--accent", tri(theme!.primary!));
+  }
+  if (ok(theme?.accent)) root.setProperty("--accent2", tri(theme!.accent!));
 }
 
 interface State { me: Me | null; loading: boolean; notice: string }
@@ -49,6 +68,7 @@ function adopt(me: Me): void {
     localStorage.setItem("netops.lastUser", me.id);
   } catch { /* ignore */ }
   if (changed) { window.location.reload(); return; }
+  applyTenantTheme(me.tenant?.theme);
   set({ me, loading: false, notice: "" });
 }
 

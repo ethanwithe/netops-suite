@@ -1,0 +1,305 @@
+"""
+scan_docs.py
+Escanear documentos: mejora las fotos de una hoja (modo documento), arma el PDF (o deja imágenes) y arma el nombre
+del archivo con la plantilla de cada usuario: «{tipo}_sot-{sot}_{cliente}».
+"""
+import io
+import math
+import re
+import unicodedata
+from collections import deque
+from typing import List, Optional, Sequence, Tuple
+
+import numpy as np
+
+from PIL import Image, ImageFilter, ImageOps
+from reportlab.lib.pagesizes import A4
+from reportlab.lib.utils import ImageReader
+from reportlab.pdfgen import canvas
+
+DEFAULT_TYPES = ["Acta de instalación", "Acta de conformidad", "Acta de retiro", "Acta de visita"]
+DEFAULT_TEMPLATE = "{tipo}_sot-{sot}_{cliente}"
+MODES = ("color", "gris", "documento", "bn")
+TOKENS = ("tipo", "sot", "cid", "cliente", "proyecto", "fecha")
+_TOKEN = re.compile(r"\{(\w+)\}")
+MAX_PX = 2400
+
+
+def slug(text: str, keep_case: bool = True) -> str:
+    """«Acta de instalación» -> «Acta_de_instalacion» (sin tildes ni caracteres que Windows no admite)."""
+    t = unicodedata.normalize("NFKD", str(text or "")).encode("ascii", "ignore").decode()
+    t = re.sub(r'[\\/:*?"<>|\x00-\x1f]', " ", t)
+    t = re.sub(r"\s+", "_", t.strip(" ._"))
+    return t if keep_case else t.lower()
+
+
+def build_name(template: str, vals: dict) -> str:
+    """Cada parte entre «_» se omite si le falta un dato (la SOT no es obligatoria)."""
+    tpl = template if _TOKEN.search(template or "") else DEFAULT_TEMPLATE
+    parts = []
+    for part in tpl.split("_"):
+        miss = False
+
+        def rep(m):
+            nonlocal miss
+            v = slug(vals.get(m.group(1), ""))
+            if not v:
+                miss = True
+            return v
+        out = _TOKEN.sub(rep, part)
+        if out and not miss:
+            parts.append(out)
+    name = "_".join(parts).strip("_")
+    return (name or "documento")[:150]
+
+
+def clean_prefs(raw: Optional[dict]) -> dict:
+    raw = raw or {}
+    types, seen = [], set()
+    for t in raw.get("types") or DEFAULT_TYPES:
+        t = re.sub(r"\s+", " ", str(t)).strip()[:60]
+        if t and t.lower() not in seen:
+            seen.add(t.lower())
+            types.append(t)
+    tpl = str(raw.get("template") or DEFAULT_TEMPLATE).strip()[:120]
+    if not _TOKEN.search(tpl) or any(m not in TOKENS for m in _TOKEN.findall(tpl)):
+        tpl = DEFAULT_TEMPLATE
+    mode = raw.get("mode") if raw.get("mode") in MODES else "documento"
+    fmt = raw.get("formato") if raw.get("formato") in ("pdf", "imagen") else "pdf"
+    return {"types": types or list(DEFAULT_TYPES), "template": tpl, "mode": mode, "formato": fmt}
+
+
+def _flat(img: Image.Image) -> Image.Image:
+    """Quita sombras y deja el fondo blanco (gris de documento)."""
+    from PIL import ImageChops
+    g = ImageOps.grayscale(img)
+    bg = g.filter(ImageFilter.GaussianBlur(max(8, g.width // 40)))
+    ink = ImageChops.subtract(bg, g).point(lambda v: min(255, v * 3))     # lo más oscuro que el fondo local es tinta
+    flat = ImageOps.autocontrast(ImageChops.invert(ink), cutoff=2)
+    return flat.point(lambda v: 255 if v > 215 else int(v * 0.85))
+
+
+def filter_mode(img: Image.Image, mode: str) -> Image.Image:
+    """color = tal cual · gris · documento = fondo blanco y texto nítido · bn = blanco y negro puro (menos peso)."""
+    if img.mode in ("RGBA", "LA", "P"):
+        bg = Image.new("RGB", img.size, (255, 255, 255))
+        rgba = img.convert("RGBA")
+        bg.paste(rgba, mask=rgba.split()[-1])
+        img = bg
+    img = img.convert("RGB")
+    img.thumbnail((MAX_PX, MAX_PX), Image.Resampling.LANCZOS)
+    if mode == "color":
+        return img
+    if mode == "gris":
+        return ImageOps.autocontrast(ImageOps.grayscale(img), cutoff=1)
+    flat = _flat(img).filter(ImageFilter.UnsharpMask(radius=1.2, percent=110, threshold=3))
+    if mode == "bn":
+        return flat.point(lambda v: 255 if v > 175 else 0)
+    return flat
+
+
+# ---------------------------------------------------------------- recorte y enderezado automáticos
+def _otsu(g: np.ndarray) -> float:
+    hist, _ = np.histogram(g, bins=256, range=(0, 256))
+    total = g.size
+    sum_all = float(np.dot(np.arange(256), hist))
+    wb = sb = 0.0
+    best, thr = -1.0, 127.0
+    for t in range(256):
+        wb += hist[t]
+        if wb == 0:
+            continue
+        wf = total - wb
+        if wf == 0:
+            break
+        sb += t * hist[t]
+        d = wb * wf * (sb / wb - (sum_all - sb) / wf) ** 2
+        if d > best:
+            best, thr = d, t
+    return thr
+
+
+def _largest_component(mask: np.ndarray):
+    """(ys, xs) de la mayor región conectada (4 vecinos) de la máscara."""
+    h, w = mask.shape
+    flat = mask.ravel()
+    seen = bytearray(h * w)
+    best: List[int] = []
+    for start in np.flatnonzero(flat):
+        if seen[start]:
+            continue
+        comp = [int(start)]
+        seen[start] = 1
+        dq = deque([int(start)])
+        while dq:
+            p = dq.popleft()
+            y, x = divmod(p, w)
+            for q, ok in ((p - w, y > 0), (p + w, y < h - 1), (p - 1, x > 0), (p + 1, x < w - 1)):
+                if ok and flat[q] and not seen[q]:
+                    seen[q] = 1
+                    comp.append(q)
+                    dq.append(q)
+        if len(comp) > len(best):
+            best = comp
+    arr = np.asarray(best, dtype=np.int64)
+    return arr // w, arr % w
+
+
+def _poly_area(pts: Sequence[Tuple[float, float]]) -> float:
+    return abs(sum(pts[i][0] * pts[(i + 1) % 4][1] - pts[(i + 1) % 4][0] * pts[i][1] for i in range(4))) / 2
+
+
+def detect_corners(img: Image.Image) -> Optional[List[List[float]]]:
+    """Esquinas de la hoja (arriba-izq, arriba-der, abajo-der, abajo-izq) en 0..1, o None si no se distingue una hoja."""
+    small = ImageOps.exif_transpose(img).convert("RGB")
+    small.thumbnail((240, 240), Image.Resampling.BILINEAR)
+    g_img = ImageOps.grayscale(small).filter(ImageFilter.GaussianBlur(1.5))
+    g = np.asarray(g_img, dtype=np.float64)
+    h, w = g.shape
+    if h < 20 or w < 20:
+        return None
+    thr = _otsu(g)
+    best, best_score = None, 0.0
+    for bright in (True, False):
+        mask = (g > thr) if bright else (g <= thr)
+        m_img = Image.fromarray((mask * 255).astype("uint8"))
+        m_img = m_img.filter(ImageFilter.MinFilter(3)).filter(ImageFilter.MaxFilter(3))   # quita ruido
+        mask = np.asarray(m_img) > 127
+        if mask.sum() < 0.1 * h * w:
+            continue
+        ys, xs = _largest_component(mask)
+        area = len(xs)
+        frac = area / (h * w)
+        if frac < 0.15:
+            continue
+        s, d = xs + ys, xs - ys
+        tl, br = (xs[s.argmin()], ys[s.argmin()]), (xs[s.argmax()], ys[s.argmax()])
+        tr, bl = (xs[d.argmax()], ys[d.argmax()]), (xs[d.argmin()], ys[d.argmin()])
+        quad = [tl, tr, br, bl]
+        qa = _poly_area(quad)
+        if qa <= 0:
+            continue
+        convex = area / qa                     # ~1 si la región es un cuadrilátero
+        border = np.zeros_like(mask)
+        border[0, :] = border[-1, :] = border[:, 0] = border[:, -1] = True
+        cover = float((mask & border).sum()) / float(border.sum())   # un fondo toca todo el borde; una hoja no
+        if convex < 0.82 or convex > 1.08:
+            continue
+        if frac > 0.97:
+            continue
+        score = convex * (1 - 0.6 * cover) * (1 - abs(frac - 0.6) * 0.3)
+        if score > best_score:
+            best_score, best = score, quad
+    if best is None:
+        return None
+    # un poco hacia adentro: no se queda la sombra del borde
+    cx = sum(p[0] for p in best) / 4
+    cy = sum(p[1] for p in best) / 4
+    out = []
+    for x, y in best:
+        x, y = x + (cx - x) * 0.012, y + (cy - y) * 0.012
+        out.append([round(float(min(1, max(0, (x + 0.5) / w))), 4), round(float(min(1, max(0, (y + 0.5) / h))), 4)])
+    return out
+
+
+def order_corners(c: Sequence[Sequence[float]]) -> List[List[float]]:
+    """Ordena 4 puntos como TL, TR, BR, BL (por si el usuario los cruzó al arrastrar)."""
+    pts = [list(map(float, p)) for p in c]
+    s = [p[0] + p[1] for p in pts]
+    d = [p[0] - p[1] for p in pts]
+    return [pts[s.index(min(s))], pts[d.index(max(d))], pts[s.index(max(s))], pts[d.index(min(d))]]
+
+
+def _persp_coeffs(src_quad, w: int, h: int):
+    """Coeficientes PIL para mapear el rectángulo de salida w×h a la hoja inclinada."""
+    dst = [(0, 0), (w, 0), (w, h), (0, h)]
+    A, B = [], []
+    for (x, y), (u, v) in zip(dst, src_quad):
+        A.append([x, y, 1, 0, 0, 0, -u * x, -u * y]); B.append(u)
+        A.append([0, 0, 0, x, y, 1, -v * x, -v * y]); B.append(v)
+    return np.linalg.solve(np.asarray(A, float), np.asarray(B, float)).tolist()
+
+
+def warp(img: Image.Image, corners: Sequence[Sequence[float]]) -> Image.Image:
+    """Recorta y endereza (corrige la perspectiva) la hoja marcada por 4 esquinas normalizadas."""
+    W, H = img.size
+    q = [(x * W, y * H) for x, y in order_corners(corners)]
+    dist = lambda a, b: math.hypot(a[0] - b[0], a[1] - b[1])   # noqa: E731
+    ow = int(max(dist(q[0], q[1]), dist(q[3], q[2])))
+    oh = int(max(dist(q[0], q[3]), dist(q[1], q[2])))
+    if ow < 40 or oh < 40:
+        return img
+    k = min(1.0, MAX_PX / max(ow, oh))
+    ow, oh = max(40, int(ow * k)), max(40, int(oh * k))
+    return img.transform((ow, oh), Image.PERSPECTIVE, _persp_coeffs(q, ow, oh), Image.Resampling.BICUBIC, fillcolor=(255, 255, 255))
+
+
+def skew_angle(img: Image.Image) -> float:
+    """Grados que hay que girar para que las líneas de texto queden horizontales (0 si no se nota)."""
+    s = ImageOps.grayscale(img)
+    s.thumbnail((420, 420), Image.Resampling.BILINEAR)
+    g = np.asarray(s, dtype=np.float64)
+    if g.size < 2500:
+        return 0.0
+    ink = Image.fromarray(((g < _otsu(g)) * 255).astype("uint8"))
+
+    def score(a):
+        r = np.asarray(ink.rotate(a, resample=Image.Resampling.NEAREST, expand=False), dtype=np.float64) / 255
+        return float(np.var(r.sum(axis=1)))
+    base = score(0)
+    if base <= 0:
+        return 0.0
+    coarse = max(np.arange(-10, 10.01, 1.0), key=score)
+    fine = max(np.arange(coarse - 1, coarse + 1.01, 0.25), key=score)
+    if abs(fine) < 0.4 or score(fine) < base * 1.04:
+        return 0.0
+    return float(fine)
+
+
+def process_page(img: Image.Image, mode: str = "documento", rot: int = 0, corners: Optional[Sequence[Sequence[float]]] = None,
+                 auto: bool = True) -> Tuple[Image.Image, str]:
+    """Foto de una hoja -> página limpia. Devuelve (imagen, cómo se recortó: 'manual' | 'auto' | 'enderezada' | 'ninguno')."""
+    img = ImageOps.exif_transpose(img)
+    if img.mode not in ("RGB", "L"):
+        bg = Image.new("RGB", img.size, (255, 255, 255))
+        rgba = img.convert("RGBA")
+        bg.paste(rgba, mask=rgba.split()[-1])
+        img = bg
+    img = img.convert("RGB")
+    img.thumbnail((MAX_PX * 3 // 2, MAX_PX * 3 // 2), Image.Resampling.LANCZOS)
+    if rot % 360:
+        img = img.rotate(-(rot % 360), expand=True)
+    how = "ninguno"
+    c = corners if corners and len(corners) == 4 else (detect_corners(img) if auto else None)
+    if c:
+        img, how = warp(img, c), ("manual" if corners else "auto")
+    elif auto:
+        a = skew_angle(img)
+        if a:
+            img = img.rotate(a, resample=Image.Resampling.BICUBIC, expand=True, fillcolor=(255, 255, 255))
+            how = "enderezada"
+    return filter_mode(img, mode), how
+
+
+def to_jpeg(img: Image.Image, quality: int = 88) -> bytes:
+    buf = io.BytesIO()
+    (img if img.mode in ("RGB", "L") else img.convert("RGB")).save(buf, "JPEG", quality=quality, optimize=False)
+    return buf.getvalue()
+
+
+def build_pdf(pages: List[Image.Image]) -> bytes:
+    """Una hoja A4 por imagen, ajustada con margen pequeño."""
+    out = io.BytesIO()
+    c = canvas.Canvas(out, pagesize=A4)
+    W, H = A4
+    m = 18
+    for im in pages:
+        landscape = im.width > im.height * 1.15
+        pw, ph = (H, W) if landscape else (W, H)
+        c.setPageSize((pw, ph))
+        k = min((pw - 2 * m) / im.width, (ph - 2 * m) / im.height)
+        w, h = im.width * k, im.height * k
+        c.drawImage(ImageReader(io.BytesIO(to_jpeg(im))), (pw - w) / 2, (ph - h) / 2, width=w, height=h)
+        c.showPage()
+    c.save()
+    return out.getvalue()
