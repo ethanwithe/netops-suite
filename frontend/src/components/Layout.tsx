@@ -46,6 +46,7 @@ const TITLES: Record<string, string> = {
   "/agenda": "Agenda",
   "/owner": "Panel del dueño",
   "/contrata": "Mi contrata",
+  "/escanear": "Escanear documentos",
   "/admin/usuarios": "Usuarios",
   "/admin/clientes": "Clientes de todos",
   "/admin/actividad": "Actividad",
@@ -154,7 +155,7 @@ export default function Layout() {
   };
 
   const tabGroups: TabGroup[] = [
-    { id: "pn", label: "Panel", prefixes: ["/panel", "/perfil", "/agenda"], items: [{ to: "/panel", label: "Panel" }, { to: "/agenda", label: "Agenda" }, { to: "/perfil", label: "Mi perfil" }] },
+    { id: "pn", label: "Panel", prefixes: ["/panel", "/perfil", "/agenda", "/escanear"], items: [{ to: "/panel", label: "Panel" }, { to: "/agenda", label: "Agenda" }, ...(can(me, "escanear") ? [{ to: "/escanear", label: "Escanear" }] : []), { to: "/perfil", label: "Mi perfil" }] },
     ...(can(me, "grafica") ? [{ id: "gr", label: "Gráfica", prefixes: ["/grafica"], items: grSub }] : []),
     ...(can(me, "plantillas") ? [{ id: "tl", label: "Plantillas", prefixes: ["/plantillas"], items: [{ to: "/plantillas", label: "Plantillas" }] }] : []),
     ...(can(me, "checklist") ? [{ id: "ck", label: "CheckList", prefixes: ["/checklist"], items: ckSub }] : []),
@@ -219,6 +220,11 @@ export default function Layout() {
           <NavLink to="/agenda" className={({ isActive }) => link(isActive)}>
             <span><span className="block">Agenda</span><span className="block text-[11px] font-normal opacity-60">Recordatorios y tareas</span></span>
           </NavLink>
+          {can(me, "escanear") && (
+            <NavLink to="/escanear" className={({ isActive }) => link(isActive)}>
+              <span><span className="block">Escanear documentos</span><span className="block text-[11px] font-normal opacity-60">Actas a PDF con nombre automático</span></span>
+            </NavLink>
+          )}
           <NavLink to="/perfil" className={({ isActive }) => link(isActive)}>
             <span><span className="block">Mi perfil</span><span className="block text-[11px] font-normal opacity-60">Datos, foto y contraseña</span></span>
           </NavLink>

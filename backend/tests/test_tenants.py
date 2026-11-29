@@ -167,3 +167,35 @@ def test_solicitudes_admin_superadmin_dueno(client):
     assert o.post(f"/api/owner/requests/{mine[0]['id']}/decide", json={"action": "approve"}).status_code == 200
     tt = [x for x in o.get("/api/owner/dashboard").json()["tenants"] if x["id"] == t["id"]][0]
     assert tt["retention_days"] == 45
+
+
+def test_escaneo_nombre_y_guardado(client):
+    import io
+    from PIL import Image, ImageDraw
+    from app.services import scan_docs as SD
+    assert SD.build_name(SD.DEFAULT_TEMPLATE, {"tipo": "Acta de instalación", "sot": "8977867", "cliente": "Juan Pérez"}) == "Acta_de_instalacion_sot-8977867_Juan_Perez"
+    assert SD.build_name(SD.DEFAULT_TEMPLATE, {"tipo": "Acta de retiro", "sot": "", "cliente": "Ana"}) == "Acta_de_retiro_Ana"   # SOT opcional
+    assert SD.build_name("{cliente}-{tipo}", {"tipo": "X", "cliente": "Y"}) == "Y-X"
+    im = Image.new("RGB", (800, 1100), (200, 200, 190))
+    ImageDraw.Draw(im).text((100, 100), "ACTA DE PRUEBA", fill=(0, 0, 0))
+    buf = io.BytesIO(); im.save(buf, "JPEG")
+
+    def go(**kw):
+        r = client.post("/api/scan/save", data={"tipo": "Acta de instalación", "cliente": "Cliente Scan", **kw},
+                        files=[("files", ("a.jpg", buf.getvalue(), "image/jpeg")), ("files", ("b.jpg", buf.getvalue(), "image/jpeg"))])
+        assert r.status_code == 200, r.text
+        return r.json()
+    a = go(sot="SOT-5551234")
+    assert a["files"][0]["filename"] == "Acta_de_instalacion_sot-5551234_Cliente_Scan.pdf" and a["pages"] == 2
+    f = client.get(a["files"][0]["url"])
+    assert f.status_code == 200 and f.content[:5] == b"%PDF-"
+    assert a["client"]["sot"] == "5551234" and a["client"]["nombre"] == "Cliente Scan"
+    b = go(sot="5551234")                                   # otra vez: la nueva queda como actual y la anterior se conserva
+    tipos = [r["tipo"] for r in b["client"]["reportes"]]
+    assert "anterior" in tipos and tipos.count("escaneo") == 1
+    c = go()                                                # sin SOT: se crea el cliente solo por nombre
+    assert c["files"][0]["filename"] == "Acta_de_instalacion_Cliente_Scan.pdf" and c["client"]["sot"] == ""
+    p = client.put("/api/scan/prefs", json={"types": ["Acta de visita", "Mi tipo"], "template": "{cliente}_{tipo}"}).json()
+    assert p["types"] == ["Acta de visita", "Mi tipo"] and p["template"] == "{cliente}_{tipo}"
+    assert client.get("/api/scan/preview-name", params={"tipo": "Mi tipo", "cliente": "Zed"}).json()["name"] == "Zed_Mi_tipo"
+    client.put("/api/scan/prefs", json={"types": [], "template": SD.DEFAULT_TEMPLATE})

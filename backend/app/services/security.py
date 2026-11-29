@@ -28,6 +28,7 @@ FEATURES: dict[str, str] = {
     "checklist": "CheckList",
     "fotografico": "Fotos (reporte fotográfico)",
     "poder_judicial": "Poder Judicial",
+    "escanear": "Escanear documentos",
     "asistente": "Asistente Bit e IA",
     "exportar": "Exportar y descargar (Excel, Word, PPT, TXT, PDF)",
     "editar_catalogos": "Editar catálogos (plantillas, ítems, descripciones, ventanas)",

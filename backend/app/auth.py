@@ -28,6 +28,7 @@ FEATURE_BY_PREFIX = [
     ("/api/export", "exportar"),
     ("/api/diagrams", "grafica"),
     ("/api/agenda", "asistente"),
+    ("/api/scan", "escanear"),
 ]
 
 # Rutas que modifican catálogos (no son "usar" la función): piden editar_catalogos.
