@@ -84,13 +84,17 @@ def _draw_header_footer(c, page_num, meta):
 
     x = MARGIN
     y = top - 1.35 * cm   # el bloque de texto queda dentro de la cabecera, sin tocar la raya
-    c.setFillColor(TITLE_COLOR)
+    brand = meta.get("brand") or {}
+    c.setFillColor(HexColor(brand["header_color"]) if brand.get("header_color") else TITLE_COLOR)
     c.setFont("Helvetica-Bold", 13)
     c.drawString(x, y, _safe(meta.get("titulo") or "CheckList de Claro"))
     c.setFillColorRGB(0.15, 0.15, 0.15)
     c.setFont("Helvetica", 9)
     c.drawString(x, y - 15, _safe(meta.get("servicio_label", "")))
     c.drawString(x, y - 28, _safe(f"SOT: {meta.get('sot', '')}   CID: {meta.get('cid', '')}"))
+    if brand.get("header_text"):
+        c.setFont("Helvetica-Oblique", 8)
+        c.drawString(x, y - 40, _safe(str(brand["header_text"])[:100]))
 
     c.setStrokeColorRGB(0.6, 0.6, 0.6)
     c.line(MARGIN, top - HEADER_H, PAGE_W - MARGIN, top - HEADER_H)
@@ -98,7 +102,11 @@ def _draw_header_footer(c, page_num, meta):
     # Pie: fecha a la derecha y página en un recuadro azul
     c.setStrokeColorRGB(0.6, 0.6, 0.6)
     c.line(MARGIN, FOOTER_H, PAGE_W - MARGIN, FOOTER_H)
-    c.setFillColor(TITLE_COLOR)
+    if brand.get("footer_text"):
+        c.setFillColorRGB(0.35, 0.35, 0.35)
+        c.setFont("Helvetica", 8)
+        c.drawString(MARGIN, FOOTER_H / 2 - 3, _safe(str(brand["footer_text"])[:110]))
+    c.setFillColor(HexColor(brand["header_color"]) if brand.get("header_color") else TITLE_COLOR)
     c.setFont("Helvetica", 9.5)
     c.drawRightString(PAGE_W - MARGIN - 1.5 * cm, FOOTER_H / 2 - 3, _safe(meta.get("fecha", "")))
     c.roundRect(PAGE_W - MARGIN - 1.1 * cm, FOOTER_H / 2 - 8, 1.1 * cm, 18, 3, fill=1, stroke=0)

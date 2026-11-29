@@ -5,7 +5,7 @@ import Spinner from "../components/Spinner";
 
 interface Tenant {
   id: string; name: string; active: boolean; notes: string; license_until: string; days_left: number | null; problem: string;
-  features: string[] | null; retention_days: number; theme: { primary?: string; accent?: string }; users: number; clients: number;
+  features: string[] | null; retention_days: number; theme: { primary?: string; accent?: string; header_color?: string; header_text?: string; footer_text?: string; drive_folder?: string; menu?: { label: string; url: string }[] }; users: number; clients: number;
 }
 interface Dash { contratas: number; activas: number; vencidas: number; por_vencer: number; usuarios: number; clientes: number; conectados_24h: number; actividad_24h: number; tenants: Tenant[] }
 interface Feat { key: string; label: string }
@@ -55,6 +55,11 @@ function TenantForm({ t, feats, onClose, onSaved }: { t: Tenant | null; feats: F
   const [primary, setPrimary] = useState(t?.theme?.primary || "");
   const [accent, setAccent] = useState(t?.theme?.accent || "");
   const [notes, setNotes] = useState(t?.notes || "");
+  const [hcolor, setHcolor] = useState(t?.theme?.header_color || "");
+  const [htext, setHtext] = useState(t?.theme?.header_text || "");
+  const [ftext, setFtext] = useState(t?.theme?.footer_text || "");
+  const [dfolder, setDfolder] = useState(t?.theme?.drive_folder || "");
+  const [menu, setMenu] = useState<{ label: string; url: string }[]>(t?.theme?.menu || []);
   const [amount, setAmount] = useState("30");
   const [unit, setUnit] = useState("days");
   const [noLic, setNoLic] = useState(false);
@@ -65,7 +70,11 @@ function TenantForm({ t, feats, onClose, onSaved }: { t: Tenant | null; feats: F
     const theme: Record<string, string> = {};
     if (primary) theme.primary = primary;
     if (accent) theme.accent = accent;
-    const body: Record<string, unknown> = { name, active, features: all ? null : sel, retention_days: parseInt(ret) || 0, theme, notes };
+    if (hcolor) theme.header_color = hcolor;
+    if (htext) theme.header_text = htext;
+    if (ftext) theme.footer_text = ftext;
+    if (dfolder) theme.drive_folder = dfolder;
+    const body: Record<string, unknown> = { name, active, features: all ? null : sel, retention_days: parseInt(ret) || 0, theme, notes, menu: menu.filter((m) => m.label.trim() && m.url.trim()) };
     if (!t) {
       if (!noLic) body.license = { amount: Math.max(1, parseInt(amount) || 1), unit };
       if (au) { body.admin_username = au; body.admin_password = ap; body.admin_name = an; }
@@ -104,6 +113,27 @@ function TenantForm({ t, feats, onClose, onSaved }: { t: Tenant | null; feats: F
             {primary && <button className="text-xs text-slate-500 underline" onClick={() => setPrimary("")}>quitar</button>}</label>
           <label className="flex items-center gap-2">Color de acento<input type="color" value={accent || "#38d0f7"} onChange={(e) => setAccent(e.target.value)} />
             {accent && <button className="text-xs text-slate-500 underline" onClick={() => setAccent("")}>quitar</button>}</label>
+        </div>
+        <div className="space-y-2 rounded border border-slate-200 p-2 text-sm dark:border-slate-700">
+          <div className="font-medium">Documentos y archivos de esta contrata</div>
+          <div className="flex flex-wrap items-center gap-3">
+            <label className="flex items-center gap-2 text-xs">Color del título (PDF/Word)<input type="color" value={hcolor || "#2f5496"} onChange={(e) => setHcolor(e.target.value)} />{hcolor && <button className="underline" onClick={() => setHcolor("")}>quitar</button>}</label>
+          </div>
+          <input className="input" placeholder="Línea extra bajo el título (ej. nombre de la empresa)" value={htext} onChange={(e) => setHtext(e.target.value)} />
+          <input className="input" placeholder="Texto de pie de página" value={ftext} onChange={(e) => setFtext(e.target.value)} />
+          <input className="input" placeholder="Carpeta de cliente en Archivos (por defecto: SOT {sot} CID {cid} {cliente})" value={dfolder} onChange={(e) => setDfolder(e.target.value)} />
+          <p className="text-[11px] text-slate-500">Datos para la carpeta: {"{sot} {cid} {cliente} {proyecto} {fecha}"}. Lo que falte se omite.</p>
+        </div>
+        <div className="space-y-1 rounded border border-slate-200 p-2 text-sm dark:border-slate-700">
+          <div className="font-medium">Ventanas extra del menú (enlaces https)</div>
+          {menu.map((m, i) => (
+            <div key={i} className="flex gap-2">
+              <input className="input w-40" placeholder="Nombre" value={m.label} onChange={(e) => setMenu((p) => p.map((x, j) => (j === i ? { ...x, label: e.target.value } : x)))} />
+              <input className="input flex-1" placeholder="https://…" value={m.url} onChange={(e) => setMenu((p) => p.map((x, j) => (j === i ? { ...x, url: e.target.value } : x)))} />
+              <button className="text-red-500" onClick={() => setMenu((p) => p.filter((_, j) => j !== i))}>×</button>
+            </div>
+          ))}
+          {menu.length < 10 && <button className="btn-secondary text-xs" onClick={() => setMenu((p) => [...p, { label: "", url: "" }])}>Agregar ventana</button>}
         </div>
         {!t && (
           <div className="rounded border border-slate-200 p-2 text-sm dark:border-slate-700">

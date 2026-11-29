@@ -9,7 +9,8 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.config import OUTPUTS_DIR, UPLOADS_DIR
-from app.services import filestore
+from app.auth import current_user
+from app.services import filestore, tenancy
 from app import models, schemas
 from app.seed_data import CATEGORIAS, TIPO_CATEGORIAS
 from app.services import cache
@@ -285,6 +286,7 @@ def _resolve_upload_path(rel_path: Optional[str]) -> Optional[str]:
 def generate_photo_report_pdf(
     payload: schemas.PhotoReportRequest,
     db: Session = Depends(get_db),
+    user: models.User = Depends(current_user),
 ):
     warnings: list[str] = []
 
@@ -325,6 +327,7 @@ def generate_photo_report_pdf(
         ),
     }
 
+    meta["brand"] = tenancy.brand_for(db, user)
     # Nombre según los datos: RF_SOT-<sot>_<cliente>.pdf
     out_name = build_recorrido_filename(payload.sot, payload.cid, payload.version)
     out_path = OUTPUTS_DIR / out_name

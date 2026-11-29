@@ -20,7 +20,7 @@ export interface Me {
   daily_start: string;
   daily_end: string;
   is_owner?: boolean;
-  tenant?: { id: string; name: string; theme: { primary?: string; accent?: string; header?: string }; days_left: number | null; license_until: string; retention_days: number } | null;
+  tenant?: { id: string; name: string; theme: { primary?: string; accent?: string; menu?: { label: string; url: string }[] }; days_left: number | null; license_until: string; retention_days: number } | null;
 }
 
 /** «#rrggbb» -> «r g b» (así lo usan las variables de color de la interfaz). */

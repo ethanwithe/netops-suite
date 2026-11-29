@@ -27,6 +27,11 @@ router = APIRouter(prefix="/api/drive", tags=["drive"])
 MAX_ZIP_FILES = 3000
 
 
+def _tpl(db: Session, actor: models.User) -> str:
+    t = db.get(models.Tenant, actor.tenant_id) if actor.tenant_id and actor.role != "owner" else None
+    return ((t.theme or {}).get("drive_folder") or "") if t else ""
+
+
 def _is_staff(u: models.User) -> bool:
     return u.role in ("admin", "superadmin", "owner")
 
@@ -80,7 +85,7 @@ def _crumbs(db, actor, parts):
             label = f"{m} - {D.MONTHS[int(m) - 1].capitalize()}"
         elif lv == "c":
             c = db.get(models.Client, parts[lv])
-            label = D.folder_name(c) if c else "Cliente"
+            label = D.folder_name(c, _tpl(db, actor)) if c else "Cliente"
         out.append({"name": label, "path": "/".join(acc)})
     return out
 
@@ -93,7 +98,7 @@ def list_folder(path: str = "", q: str = "", versions: bool = False, actor: mode
     ql = D._norm(q)
     if ql:
         def hit(c):
-            hay = D._norm(f"{c.sot} {c.cid} {c.nombre} {c.proy} {D.folder_name(c)} " + " ".join(r.get("filename", "") + " " + r.get("nombre", "") for r in (c.reportes or [])))
+            hay = D._norm(f"{c.sot} {c.cid} {c.nombre} {c.proy} {D.folder_name(c, _tpl(db, actor))} " + " ".join(r.get("filename", "") + " " + r.get("nombre", "") for r in (c.reportes or [])))
             return ql in hay
         rows = [(c, u) for c, u in rows if hit(c)]
     crumbs = _crumbs(db, actor, parts)
@@ -126,7 +131,7 @@ def list_folder(path: str = "", q: str = "", versions: bool = False, actor: mode
             key = f"{d.year:04d}-{d.month:02d}"
             name = f"{d.month:02d} - {D.MONTHS[d.month - 1].capitalize()}"
         else:
-            key, name = c.id, D.folder_name(c)
+            key, name = c.id, D.folder_name(c, _tpl(db, actor))
         g = groups.setdefault(key, {"name": name, "key": key, "count": 0, "last": ""})
         g["count"] += 1
         g["last"] = max(g["last"], (c.updated_at or c.created_at or dt.datetime.min).isoformat())
@@ -193,7 +198,7 @@ def zip_folder(path: str = "", actor: models.User = Depends(current_user), db: S
                 head.append(_safe(names.get(uids[0], "usuario")))
             if "m" not in parts:
                 head.append(f"{d.month:02d} - {D.MONTHS[d.month - 1].capitalize()}")
-            head.append(_safe(D.folder_name(c)))
+            head.append(_safe(D.folder_name(c, _tpl(db, actor))))
             base = "/".join(head)
             files = D.client_files(db, c, versions=True)
             for f in files:

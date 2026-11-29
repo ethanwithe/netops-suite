@@ -24,16 +24,18 @@ def _norm(s: str) -> str:
     return unicodedata.normalize("NFKD", str(s or "")).encode("ascii", "ignore").decode().lower().strip()
 
 
-def folder_name(c: models.Client) -> str:
-    """«SOT 9854667 CID 9534678 NOMBRE DEL CLIENTE» (lo que falte se omite)."""
-    parts = []
-    if (c.sot or "").strip():
-        parts.append(f"SOT {c.sot.strip()}")
-    if (c.cid or "").strip():
-        parts.append(f"CID {c.cid.strip()}")
-    if (c.nombre or "").strip():
-        parts.append(c.nombre.strip().upper())
-    name = " ".join(parts) or "SIN DATOS"
+DEFAULT_FOLDER = "SOT {sot} CID {cid} {cliente}"
+_FTOKEN = re.compile(r"([^{}]*)\{(\w+)\}")
+
+
+def folder_name(c: models.Client, tpl: str = "") -> str:
+    """«SOT 9854667 CID 9534678 NOMBRE» (lo que falte se omite). Cada contrata puede cambiar la plantilla."""
+    vals = {"sot": (c.sot or "").strip(), "cid": (c.cid or "").strip(), "cliente": (c.nombre or "").strip().upper(),
+            "proyecto": (c.proy or "").strip(), "fecha": (c.fecha or "").strip()}
+    pieces = _FTOKEN.findall(tpl or DEFAULT_FOLDER)
+    if not pieces or any(k not in vals for _, k in pieces):
+        pieces = _FTOKEN.findall(DEFAULT_FOLDER)
+    name = " ".join("".join(pre + vals[k] if vals[k] else "" for pre, k in pieces).split()) or "SIN DATOS"
     return re.sub(r'[\\/:*?"<>|\x00-\x1f]', " ", name).strip(" .")[:140]
 
 

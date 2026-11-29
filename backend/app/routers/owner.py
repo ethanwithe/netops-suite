@@ -41,6 +41,7 @@ class TenantIn(BaseModel):
     retention_days: int = Field(default=0, ge=0, le=36500)
     theme: dict[str, str] = {}
     notes: str = Field(default="", max_length=1000)
+    menu: list[dict[str, str]] = []         # ventanas extra del menú: [{label, url}]
     license: LicenseIn | None = None       # vacío = sin vencimiento
     admin_username: str = ""
     admin_password: str = Field(default="", max_length=100)
@@ -48,13 +49,30 @@ class TenantIn(BaseModel):
 
 
 def _theme(t: dict) -> dict:
+    """Colores de la interfaz, cabecera y pie de los documentos, y menú extra de la contrata."""
     out = {}
-    for k in ("primary", "accent", "header"):
+    for k in ("primary", "accent", "header_color"):
         v = (t or {}).get(k, "")
         if v:
             if not _COLOR.match(v):
                 raise HTTPException(400, f"Color no válido en «{k}»: usa #RRGGBB.")
             out[k] = v
+    for k, n in (("header_text", 90), ("footer_text", 110), ("drive_folder", 120)):
+        v = str((t or {}).get(k, "") or "").strip()
+        if v:
+            out[k] = v[:n]
+    return out
+
+
+def _menu(items) -> list:
+    out = []
+    for it in (items or [])[:10]:
+        label, url = str(it.get("label", "")).strip()[:40], str(it.get("url", "")).strip()[:400]
+        if not label:
+            continue
+        if not re.match(r"^https://[^\s]+$", url):
+            raise HTTPException(400, f"El enlace de «{label}» debe empezar con https://")
+        out.append({"label": label, "url": url})
     return out
 
 
@@ -127,7 +145,7 @@ def create_tenant(p: TenantIn, actor: models.User = Depends(owner_user), db: Ses
     if db.query(models.Tenant).filter(models.Tenant.name == name).first():
         raise HTTPException(409, "Ya existe una contrata con ese nombre.")
     t = models.Tenant(name=name, active=p.active, features=_feats(p.features), retention_days=p.retention_days,
-                      theme=_theme(p.theme), notes=p.notes)
+                      theme={**_theme(p.theme), **({"menu": _menu(p.menu)} if p.menu else {})}, notes=p.notes)
     if p.license:
         _apply_license(t, p.license)
     db.add(t)
@@ -146,7 +164,7 @@ def update_tenant(tid: str, p: TenantIn, actor: models.User = Depends(owner_user
     if db.query(models.Tenant).filter(models.Tenant.name == name, models.Tenant.id != t.id).first():
         raise HTTPException(409, "Ya existe una contrata con ese nombre.")
     t.name, t.active, t.features = name, p.active, _feats(p.features)
-    t.retention_days, t.theme, t.notes = p.retention_days, _theme(p.theme), p.notes
+    t.retention_days, t.theme, t.notes = p.retention_days, {**_theme(p.theme), **({"menu": _menu(p.menu)} if p.menu else {})}, p.notes
     if not p.active:     # suspender cierra las sesiones de todos
         for u in db.query(models.User).filter(models.User.tenant_id == t.id).all():
             u.token_version = (u.token_version or 0) + 1
