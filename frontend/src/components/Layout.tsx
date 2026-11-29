@@ -18,6 +18,7 @@ import NavGuard from "./NavGuard";
 // Bit se carga aparte, después de que la pantalla ya apareció
 const Mascot = lazy(() => import("../mascot/Mascot"));
 import AnnouncementBar from "./AnnouncementBar";
+import RetentionBanner from "./RetentionBanner";
 import Backdrop from "./Backdrop";
 import TabBar, { TabGroup } from "./TabBar";
 import { initLiquid } from "../liquid";
@@ -44,6 +45,7 @@ const TITLES: Record<string, string> = {
   "/perfil": "Mi perfil",
   "/agenda": "Agenda",
   "/owner": "Panel del dueño",
+  "/contrata": "Mi contrata",
   "/admin/usuarios": "Usuarios",
   "/admin/clientes": "Clientes de todos",
   "/admin/actividad": "Actividad",
@@ -220,6 +222,9 @@ export default function Layout() {
           <NavLink to="/perfil" className={({ isActive }) => link(isActive)}>
             <span><span className="block">Mi perfil</span><span className="block text-[11px] font-normal opacity-60">Datos, foto y contraseña</span></span>
           </NavLink>
+          {me?.role !== "owner" && me?.tenant && (
+            <NavLink to="/contrata" className={({ isActive }) => link(isActive)}><span><span className="block">Mi contrata</span><span className="block text-[11px] font-normal opacity-60">Licencia y guardado de datos</span></span></NavLink>
+          )}
           {me?.role === "owner" && (
             <NavLink to="/owner" className={({ isActive }) => link(isActive)}><span><span className="block">Panel del dueño</span><span className="block text-[11px] font-normal opacity-60">Contratas y licencias</span></span></NavLink>
           )}
@@ -314,6 +319,7 @@ export default function Layout() {
           </div>
         )}
         <AnnouncementBar />
+        <RetentionBanner />
         {me?.tenant && me.tenant.days_left != null && me.tenant.days_left <= 7 && me.tenant.days_left >= 0 && (
           <div className="mx-4 mt-2 rounded border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs text-amber-800">
             La licencia de {me.tenant.name} vence en {me.tenant.days_left < 1 ? "menos de 1 día" : `${Math.ceil(me.tenant.days_left)} día(s)`}. {me.role === "superadmin" ? "Solicita su renovación al dueño de la aplicación." : "Avisa a tu superadministrador."}

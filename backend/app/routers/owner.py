@@ -230,3 +230,52 @@ def tenant_activity(tid: str, limit: int = 100, _: models.User = Depends(owner_u
     ids = [u.id for u in db.query(models.User).filter(models.User.tenant_id == t.id).all()]
     rows = db.query(models.ActivityLog).filter(models.ActivityLog.user_id.in_(ids)).order_by(models.ActivityLog.at.desc()).limit(max(1, min(limit, 500))).all() if ids else []
     return [{"id": r.id, "username": r.username, "action": r.action, "detail": r.detail, "at": r.at.isoformat() + "Z"} for r in rows]
+
+
+# ---------------------------------------------------------------- solicitudes de las contratas
+@router.get("/requests")
+def requests_list(status: str = "pending", _: models.User = Depends(owner_user), db: Session = Depends(get_db)):
+    q = db.query(models.TenantRequest).filter(models.TenantRequest.to_level == "owner")
+    if status:
+        q = q.filter(models.TenantRequest.status == status)
+    names = {t.id: t.name for t in db.query(models.Tenant).all()}
+    out = []
+    for r in q.order_by(models.TenantRequest.created_at.desc()).limit(200).all():
+        out.append({"id": r.id, "tenant": names.get(r.tenant_id, ""), "tenant_id": r.tenant_id, "from_name": r.from_name, "kind": r.kind,
+                    "days": r.days, "message": r.message, "status": r.status, "answer": r.answer,
+                    "created_at": r.created_at.isoformat() + "Z"})
+    return out
+
+
+class OwnerDecideIn(BaseModel):
+    action: str                     # approve | reject
+    days: int | None = Field(default=None, ge=0, le=36500)   # días a sumar (por defecto los pedidos)
+    answer: str = Field(default="", max_length=500)
+
+
+@router.post("/requests/{rid}/decide")
+def request_decide(rid: str, p: OwnerDecideIn, actor: models.User = Depends(owner_user), db: Session = Depends(get_db)):
+    r = db.get(models.TenantRequest, rid)
+    if not r or r.to_level != "owner":
+        raise HTTPException(404, "La solicitud no existe.")
+    if r.status != "pending":
+        raise HTTPException(409, "Ya fue respondida.")
+    if p.action not in ("approve", "reject"):
+        raise HTTPException(400, "Acción no válida.")
+    if p.action == "approve" and r.kind == "retention":
+        t = _tenant(db, r.tenant_id)
+        t.retention_days = (t.retention_days or 0) + (p.days if p.days is not None else r.days)
+    r.status = "approved" if p.action == "approve" else "rejected"
+    r.decided_by, r.answer, r.decided_at = actor.id, p.answer.strip(), dt.datetime.utcnow()
+    db.commit()
+    log_activity(db, actor, "solicitud_" + p.action, f"{r.from_name}: {r.kind} {r.days} d")
+    return {"ok": True}
+
+
+@router.post("/purge")
+def purge_now(actor: models.User = Depends(owner_user), db: Session = Depends(get_db)):
+    """Borra ahora lo que ya pasó su tiempo de guardado (también corre solo cada 6 horas)."""
+    from app.services import retention
+    res = retention.purge_all(db)
+    log_activity(db, actor, "purga_manual", str(res))
+    return res

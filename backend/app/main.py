@@ -19,6 +19,7 @@ from app.routers import gen as gen_router
 from app.routers import local_tools as local_router
 from app.routers import trafficgen as trafficgen_router
 from app.routers import owner as owner_router
+from app.routers import tenant_self as tenant_self_router
 from app.routers import cloud as cloud_router
 from app.routers import designs as designs_router
 from app.routers import auth as auth_router, admin as admin_router, exports as exports_router, diagrams as diagrams_router, agenda as agenda_router, system as system_router, diagram_options as diagram_options_router
@@ -91,6 +92,7 @@ app.include_router(gen_router.router)
 app.include_router(local_router.router)
 app.include_router(trafficgen_router.router)
 app.include_router(owner_router.router)
+app.include_router(tenant_self_router.router)
 app.include_router(cloud_router.router)
 app.include_router(designs_router.router)
 app.include_router(mascot.router)
@@ -230,6 +232,8 @@ def on_startup():
         db_seed.seed_photo_tipos(db)
         db_seed.seed_checklist_templates(db)
         _phase("plantillas", t)
+        from app.services import retention
+        retention.start_background()
     finally:
         db.close()
 

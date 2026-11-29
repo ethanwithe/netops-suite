@@ -10,6 +10,7 @@ interface Tenant {
 interface Dash { contratas: number; activas: number; vencidas: number; por_vencer: number; usuarios: number; clientes: number; conectados_24h: number; actividad_24h: number; tenants: Tenant[] }
 interface Feat { key: string; label: string }
 interface TUser { id: string; username: string; role: string; full_name: string; active: boolean; clients: number; last_login: string; access_problem: string }
+interface OReq { id: string; tenant: string; from_name: string; kind: string; days: number; message: string; created_at: string }
 interface Act { id: string; username: string; action: string; detail: string; at: string }
 
 const UNITS: [string, string][] = [["hours", "horas"], ["days", "días"], ["months", "meses"], ["years", "años"]];
@@ -183,6 +184,34 @@ function Detail({ t, onChanged }: { t: Tenant; onChanged: () => void }) {
 }
 
 /** Panel del dueño de la aplicación: contratas, licencias, funciones, guardado de datos y colores. */
+function Requests({ onDone }: { onDone: () => void }) {
+  const [rows, setRows] = useState<OReq[]>([]);
+  const load = useCallback(async () => { setRows((await api.get<OReq[]>("/owner/requests")).data); }, []);
+  useEffect(() => { void load().catch(() => undefined); }, [load]);
+  const go = async (r: OReq, action: "approve" | "reject") => {
+    let days: number | undefined;
+    if (action === "approve" && r.kind === "retention") {
+      const v = window.prompt(`Días a sumar para ${r.tenant} (pidió ${r.days}):`, String(r.days));
+      if (v === null) return;
+      days = Math.max(0, parseInt(v) || 0);
+    }
+    await api.post(`/owner/requests/${r.id}/decide`, { action, days });
+    await load(); onDone();
+  };
+  if (!rows.length) return null;
+  return (
+    <div className="card space-y-1">
+      <div className="text-sm font-semibold">Solicitudes pendientes ({rows.length})</div>
+      {rows.map((r) => (
+        <div key={r.id} className="flex flex-wrap items-center gap-2 border-t border-slate-100 py-1 text-xs dark:border-slate-800">
+          <span><b>{r.tenant}</b> · {r.from_name} · {r.kind === "retention" ? `+${r.days} días de guardado` : r.kind}{r.message ? ` · ${r.message}` : ""}</span>
+          <span className="ml-auto flex gap-2"><button className="btn-primary text-xs" onClick={() => void go(r, "approve")}>Aprobar</button><button className="btn-secondary text-xs" onClick={() => void go(r, "reject")}>Rechazar</button></span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export default function OwnerPage() {
   const [d, setD] = useState<Dash | null>(null);
   const [feats, setFeats] = useState<Feat[]>([]);
@@ -207,6 +236,7 @@ export default function OwnerPage() {
         <Stat l="Vencen en 7 días" v={d.por_vencer} tone="text-amber-600" /><Stat l="Usuarios" v={d.usuarios} /><Stat l="Clientes" v={d.clientes} />
         <Stat l="Conectados 24 h" v={d.conectados_24h} /><Stat l="Acciones 24 h" v={d.actividad_24h} />
       </div>
+      <Requests onDone={() => void load()} />
       <div className="flex flex-wrap items-center gap-2">
         <input className="input max-w-xs" placeholder="Buscar contrata…" value={q} onChange={(e) => setQ(e.target.value)} />
         <button className="btn-primary" onClick={() => setEdit("new")}>Nueva contrata</button>

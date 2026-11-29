@@ -271,6 +271,25 @@ class Tenant(Base):
     created_at = Column(DateTime, default=dt.datetime.utcnow)
 
 
+class TenantRequest(Base):
+    """Solicitud de más tiempo de guardado (u otra cosa): admin -> superadmin -> dueño."""
+    __tablename__ = "tenant_requests"
+
+    id = Column(String, primary_key=True, default=gen_uuid)
+    tenant_id = Column(String, nullable=False, index=True)
+    from_user = Column(String, nullable=False)
+    from_name = Column(String, nullable=False, default="")
+    to_level = Column(String, nullable=False, default="superadmin")      # superadmin | owner
+    kind = Column(String, nullable=False, default="retention")           # retention | feature | other
+    days = Column(Integer, nullable=False, default=0)
+    message = Column(Text, nullable=False, default="")
+    status = Column(String, nullable=False, default="pending")           # pending | approved | rejected | forwarded
+    decided_by = Column(String, nullable=True)
+    answer = Column(Text, nullable=False, default="")
+    created_at = Column(DateTime, default=dt.datetime.utcnow)
+    decided_at = Column(DateTime, nullable=True)
+
+
 class User(Base):
     """Cuenta de acceso. No hay registro público: solo el administrador las crea."""
     __tablename__ = "users"

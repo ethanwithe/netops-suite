@@ -106,3 +106,65 @@ def test_add_period():
     assert add_period(b, 1, "months") == dt.datetime(2026, 2, 28, 10)
     assert add_period(b, 1, "years") == dt.datetime(2027, 1, 31, 10)
     assert add_period(b, 36, "hours") == dt.datetime(2026, 2, 1, 22)
+
+
+def test_borrado_por_tiempo_y_solicitudes(client):
+    import datetime as dt
+    from app import models
+    from app.database import SessionLocal
+    from app.services import retention, security
+    db = SessionLocal()
+    try:
+        t = models.Tenant(name="Ret " + uuid.uuid4().hex[:6], retention_days=30)
+        db.add(t); db.flush()
+        a = models.User(username="ra" + uuid.uuid4().hex[:6], password_hash=security.hash_password("x" * 10), role="admin", tenant_id=t.id)
+        db.add(a); db.flush()
+        now = dt.datetime.utcnow()
+        old = models.Client(sot="R1", nombre="viejo", owner_id=a.id, created_at=now - dt.timedelta(days=40), updated_at=now - dt.timedelta(days=40))
+        soon = models.Client(sot="R2", nombre="pronto", owner_id=a.id, created_at=now - dt.timedelta(days=27), updated_at=now - dt.timedelta(days=27))
+        new = models.Client(sot="R3", nombre="nuevo", owner_id=a.id, created_at=now, updated_at=now)
+        db.add_all([old, soon, new]); db.flush()
+        for c in (old, soon, new):
+            db.add(models.ClientShare(client_id=c.id, user_id=a.id))
+        db.add(models.StoredFile(name="solo-del-viejo.jpg", kind="upload", data=b"x"))
+        old.datos = {"foto": "solo-del-viejo.jpg"}
+        db.commit()
+        s = retention.summary(db, t)
+        assert s["soon"] == 2 and s["items"][0]["sot"] == "R1"        # el viejo ya venció y el de 27 días vence en 3
+        res = retention.purge_tenant(db, t)
+        assert res["clientes"] == 1 and res["archivos"] == 1
+        assert db.get(models.StoredFile, "solo-del-viejo.jpg") is None
+        left = {c.sot for c in db.query(models.Client).filter(models.Client.owner_id == a.id).all()}
+        assert left == {"R2", "R3"}
+        t.retention_days = 0
+        db.commit()
+        assert retention.purge_tenant(db, t) == {"clientes": 0, "archivos": 0, "actividad": 0}   # 0 = no borra nada
+    finally:
+        db.close()
+
+
+def test_solicitudes_admin_superadmin_dueno(client):
+    o = _owner(client)
+    n = "Sol " + uuid.uuid4().hex[:6]
+    sa, ad, us = ("s" + uuid.uuid4().hex[:6], "a" + uuid.uuid4().hex[:6], "u" + uuid.uuid4().hex[:6])
+    t = o.post("/api/owner/tenants", json={"name": n, "retention_days": 30, "admin_username": sa, "admin_password": "clave-larga-1"}).json()
+    for u, r in ((ad, "admin"), (us, "user")):
+        assert o.post(f"/api/owner/tenants/{t['id']}/users", json={"username": u, "password": "clave-larga-1", "role": r}).status_code == 200
+
+    def cl(name):
+        c, r = _login(name, "clave-larga-1")
+        c.headers.update({"Authorization": "Bearer " + r.json()["token"]})
+        return c
+    csa, cad, cus = cl(sa), cl(ad), cl(us)
+    assert cus.post("/api/tenant/requests", json={"kind": "retention", "days": 10}).status_code == 403      # usuario: solo aviso
+    assert cus.get("/api/tenant/retention").json()["can_request"] is False
+    rq = cad.post("/api/tenant/requests", json={"kind": "retention", "days": 15, "message": "mas tiempo"})
+    assert rq.status_code == 200 and rq.json()["to_level"] == "superadmin"
+    rid = rq.json()["id"]
+    assert csa.post(f"/api/tenant/requests/{rid}/decide", json={"action": "forward"}).status_code == 200
+    pend = o.get("/api/owner/requests").json()
+    mine = [p for p in pend if p["tenant_id"] == t["id"]]
+    assert len(mine) == 1 and mine[0]["days"] == 15
+    assert o.post(f"/api/owner/requests/{mine[0]['id']}/decide", json={"action": "approve"}).status_code == 200
+    tt = [x for x in o.get("/api/owner/dashboard").json()["tenants"] if x["id"] == t["id"]][0]
+    assert tt["retention_days"] == 45
