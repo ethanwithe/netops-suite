@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { apiErrorMessage } from "../api/client";
 import { listClients } from "../store/clients";
 import type { ClientRecord } from "../store/clients";
@@ -11,6 +11,26 @@ export default function ClientPicker({ onPick }: { onPick: (c: ClientRecord) => 
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState("");
   const [tick, setTick] = useState(0);
+  const btn = useRef<HTMLButtonElement>(null);
+  const [pos, setPos] = useState<{ left: number; top?: number; bottom?: number; maxH: number } | null>(null);
+
+  // Posición fija según el espacio libre (si no cabe abajo, se abre hacia arriba): ningún contenedor la tapa ni la corta
+  useEffect(() => {
+    if (!open) return;
+    const place = () => {
+      const r = btn.current?.getBoundingClientRect();
+      if (!r) return;
+      const w = Math.min(window.innerWidth * 0.92, 416);
+      const left = Math.max(8, Math.min(r.left, window.innerWidth - w - 8));
+      const below = window.innerHeight - r.bottom - 12, above = r.top - 12;
+      if (below >= 300 || below >= above) setPos({ left, top: r.bottom + 4, maxH: Math.max(160, below) });
+      else setPos({ left, bottom: window.innerHeight - r.top + 4, maxH: Math.max(160, above) });
+    };
+    place();
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, true);
+    return () => { window.removeEventListener("resize", place); window.removeEventListener("scroll", place, true); };
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -26,13 +46,14 @@ export default function ClientPicker({ onPick }: { onPick: (c: ClientRecord) => 
 
   return (
     <div className="relative">
-      <button type="button" className="btn-secondary text-xs" onClick={() => setOpen(!open)}>
+      <button ref={btn} type="button" className="btn-secondary text-xs" onClick={() => setOpen(!open)}>
         Elegir cliente guardado
       </button>
-      {open && (
-        <div className="pop-mobile absolute left-0 top-full z-20 mt-1 w-[min(92vw,26rem)] rounded-lg border border-slate-200 bg-white p-2 shadow-lg">
+      {open && pos && (
+        <div className="fixed z-[80] w-[min(92vw,26rem)] overflow-hidden rounded-lg border border-slate-200 bg-white p-2 shadow-lg dark:border-slate-700 dark:bg-slate-900"
+          style={{ left: pos.left, top: pos.top, bottom: pos.bottom, maxHeight: pos.maxH }}>
           <input className="input w-full" autoFocus placeholder="Buscar por SOT o nombre..." value={q} onChange={(e) => setQ(e.target.value)} />
-          <ul className="mt-2 max-h-64 space-y-1 overflow-y-auto">
+          <ul className="mt-2 space-y-1 overflow-y-auto" style={{ maxHeight: Math.min(256, pos.maxH - 64) }}>
             {loading && <li className="px-2 py-1 text-xs text-slate-400">Buscando...</li>}
             {!loading && err && (
               <li className="px-2 py-1 text-xs text-red-600">{err} <button type="button" className="underline" onClick={() => setTick((n) => n + 1)}>Reintentar</button></li>
