@@ -120,14 +120,13 @@ def test_borrado_por_tiempo_y_solicitudes(client):
         a = models.User(username="ra" + uuid.uuid4().hex[:6], password_hash=security.hash_password("x" * 10), role="admin", tenant_id=t.id)
         db.add(a); db.flush()
         now = dt.datetime.utcnow()
-        old = models.Client(sot="R1", nombre="viejo", owner_id=a.id, created_at=now - dt.timedelta(days=40), updated_at=now - dt.timedelta(days=40))
+        old = models.Client(sot="R1", nombre="viejo", owner_id=a.id, datos={"foto": "solo-del-viejo.jpg"}, created_at=now - dt.timedelta(days=40), updated_at=now - dt.timedelta(days=40))
         soon = models.Client(sot="R2", nombre="pronto", owner_id=a.id, created_at=now - dt.timedelta(days=27), updated_at=now - dt.timedelta(days=27))
         new = models.Client(sot="R3", nombre="nuevo", owner_id=a.id, created_at=now, updated_at=now)
         db.add_all([old, soon, new]); db.flush()
         for c in (old, soon, new):
             db.add(models.ClientShare(client_id=c.id, user_id=a.id))
         db.add(models.StoredFile(name="solo-del-viejo.jpg", kind="upload", data=b"x"))
-        old.datos = {"foto": "solo-del-viejo.jpg"}
         db.commit()
         s = retention.summary(db, t)
         assert s["soon"] == 2 and s["items"][0]["sot"] == "R1"        # el viejo ya venció y el de 27 días vence en 3
