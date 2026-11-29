@@ -199,3 +199,40 @@ def test_escaneo_nombre_y_guardado(client):
     assert p["types"] == ["Acta de visita", "Mi tipo"] and p["template"] == "{cliente}_{tipo}"
     assert client.get("/api/scan/preview-name", params={"tipo": "Mi tipo", "cliente": "Zed"}).json()["name"] == "Zed_Mi_tipo"
     client.put("/api/scan/prefs", json={"types": [], "template": SD.DEFAULT_TEMPLATE})
+
+
+def test_archivos_carpetas_zip_y_datos(client):
+    import io
+    import zipfile
+    from PIL import Image
+    buf = io.BytesIO(); Image.new("RGB", (300, 400), (240, 240, 240)).save(buf, "JPEG")
+    r = client.post("/api/scan/save", data={"tipo": "Acta de retiro", "sot": "7770001", "cliente": "Cliente Drive", "cid": "CID55"},
+                    files=[("files", ("a.jpg", buf.getvalue(), "image/jpeg"))])
+    assert r.status_code == 200, r.text
+    y = str(dt.date.today().year)
+    root = client.get("/api/drive/list").json()
+    assert root["level"] == "y" and any(f["name"] == y for f in root["folders"])      # superadmin: año > usuario > mes > cliente
+    users = client.get("/api/drive/list", params={"path": f"y:{y}"}).json()
+    assert users["level"] == "u"
+    up = users["folders"][0]["path"]
+    months = client.get("/api/drive/list", params={"path": up}).json()
+    assert months["level"] == "m"
+    cls = client.get("/api/drive/list", params={"path": months["folders"][0]["path"]}).json()
+    mine = [f for f in cls["folders"] if f["name"] == "SOT 7770001 CID CID55 CLIENTE DRIVE"]
+    assert mine
+    inside = client.get("/api/drive/list", params={"path": mine[0]["path"]}).json()
+    assert inside["level"] == "files" and any(f["kind"] == "escaneo" for f in inside["files"])
+    assert [d["k"] for d in inside["datos"]][:4] == ["SOT", "CID", "Cliente", "Fecha"]
+    cid = inside["client_id"]
+    txt = client.get(f"/api/drive/client/{cid}/datos", params={"fmt": "txt"})
+    assert txt.status_code == 200 and "SOT: 7770001" in txt.content.decode("utf-8-sig")
+    assert client.get(f"/api/drive/client/{cid}/datos", params={"fmt": "docx"}).content[:2] == b"PK"
+    assert client.get(f"/api/drive/client/{cid}/datos", params={"fmt": "xlsx"}).content[:2] == b"PK"
+    z = client.get("/api/drive/zip", params={"path": mine[0]["path"]})
+    assert z.status_code == 200
+    names = zipfile.ZipFile(io.BytesIO(z.content)).namelist()
+    assert any(n.endswith(".pdf") for n in names) and any(n.endswith(".xlsx") for n in names)
+    found = client.get("/api/drive/list", params={"path": f"y:{y}", "q": "drive"}).json()
+    assert found["total_clients"] >= 1
+    nothing = client.get("/api/drive/list", params={"q": "zzzz-no-existe"}).json()
+    assert nothing["folders"] == []

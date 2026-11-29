@@ -47,6 +47,7 @@ const TITLES: Record<string, string> = {
   "/owner": "Panel del dueño",
   "/contrata": "Mi contrata",
   "/escanear": "Escanear documentos",
+  "/archivos": "Archivos",
   "/admin/usuarios": "Usuarios",
   "/admin/clientes": "Clientes de todos",
   "/admin/actividad": "Actividad",
@@ -155,7 +156,7 @@ export default function Layout() {
   };
 
   const tabGroups: TabGroup[] = [
-    { id: "pn", label: "Panel", prefixes: ["/panel", "/perfil", "/agenda", "/escanear"], items: [{ to: "/panel", label: "Panel" }, { to: "/agenda", label: "Agenda" }, ...(can(me, "escanear") ? [{ to: "/escanear", label: "Escanear" }] : []), { to: "/perfil", label: "Mi perfil" }] },
+    { id: "pn", label: "Panel", prefixes: ["/panel", "/perfil", "/agenda", "/escanear", "/archivos"], items: [{ to: "/panel", label: "Panel" }, { to: "/agenda", label: "Agenda" }, ...(can(me, "escanear") ? [{ to: "/escanear", label: "Escanear" }] : []), ...(can(me, "archivos") ? [{ to: "/archivos", label: "Archivos" }] : []), { to: "/perfil", label: "Mi perfil" }] },
     ...(can(me, "grafica") ? [{ id: "gr", label: "Gráfica", prefixes: ["/grafica"], items: grSub }] : []),
     ...(can(me, "plantillas") ? [{ id: "tl", label: "Plantillas", prefixes: ["/plantillas"], items: [{ to: "/plantillas", label: "Plantillas" }] }] : []),
     ...(can(me, "checklist") ? [{ id: "ck", label: "CheckList", prefixes: ["/checklist"], items: ckSub }] : []),
@@ -220,6 +221,11 @@ export default function Layout() {
           <NavLink to="/agenda" className={({ isActive }) => link(isActive)}>
             <span><span className="block">Agenda</span><span className="block text-[11px] font-normal opacity-60">Recordatorios y tareas</span></span>
           </NavLink>
+          {can(me, "archivos") && (
+            <NavLink to="/archivos" className={({ isActive }) => link(isActive)}>
+              <span><span className="block">Archivos</span><span className="block text-[11px] font-normal opacity-60">Carpetas por año, mes y cliente</span></span>
+            </NavLink>
+          )}
           {can(me, "escanear") && (
             <NavLink to="/escanear" className={({ isActive }) => link(isActive)}>
               <span><span className="block">Escanear documentos</span><span className="block text-[11px] font-normal opacity-60">Actas a PDF con nombre automático</span></span>

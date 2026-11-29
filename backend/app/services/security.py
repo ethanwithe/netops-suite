@@ -29,6 +29,7 @@ FEATURES: dict[str, str] = {
     "fotografico": "Fotos (reporte fotográfico)",
     "poder_judicial": "Poder Judicial",
     "escanear": "Escanear documentos",
+    "archivos": "Archivos (carpetas por año, mes y cliente)",
     "asistente": "Asistente Bit e IA",
     "exportar": "Exportar y descargar (Excel, Word, PPT, TXT, PDF)",
     "editar_catalogos": "Editar catálogos (plantillas, ítems, descripciones, ventanas)",
