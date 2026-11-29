@@ -343,3 +343,32 @@ def test_archivos_borrar_y_mover(client):
     assert mv.status_code == 200 and mv.json()["fecha"].startswith("2024-03")
     assert client.post(f"/api/drive/client/{idb}/trash").status_code == 200
     assert client.get("/api/clients/by-sot/8880002").status_code == 404
+
+def test_vista_previa_de_cualquier_archivo(client):
+    import io
+    from PIL import Image
+    buf = io.BytesIO(); Image.new("RGB", (200, 300), (250, 250, 250)).save(buf, "JPEG")
+    r = client.post("/api/scan/save", data={"tipo": "Acta de visita", "sot": "6660001", "cliente": "Prev"}, files=[("files", ("a.jpg", buf.getvalue(), "image/jpeg"))])
+    fn = r.json()["files"][0]["filename"]
+    cid = r.json()["client"]["id"]
+    pv = client.get("/api/drive/preview", params={"source": "output", "name": fn})
+    assert pv.status_code == 200 and "text/html" in pv.headers["content-type"] and "sandbox" in pv.headers["content-security-policy"]
+    for fmt, marker in (("txt", "SOT: 6660001"), ("docx", "SOT"), ("xlsx", "6660001")):
+        d = client.get("/api/drive/preview", params={"source": "data", "client_id": cid, "fmt": fmt})
+        assert d.status_code == 200 and marker in d.text, fmt
+    assert client.get("/api/drive/preview", params={"source": "output", "name": "no-existe.pdf"}).status_code == 404
+    # un archivo de otro lado del servidor no se puede abrir por esta vía
+    assert client.get("/api/drive/preview", params={"source": "output", "name": "../../etc/passwd"}).status_code == 404
+
+
+def test_zip_evidencia_sin_la_palabra_editada():
+    import os, tempfile
+    from app.services.zip_plans import plan_evidence
+    d = tempfile.mkdtemp()
+    a, b = os.path.join(d, "a.jpg"), os.path.join(d, "b.jpg")
+    open(a, "wb").write(b"1"); open(b, "wb").write(b"2")
+    root, entries, total, missing, _f = plan_evidence({"sot": "1", "cliente": "X", "items": [
+        {"nombre": "ONT (editada)", "path": b, "original_path": a, "lado_label": "Cliente"}]}, lambda p: p)
+    names = [e[0] for e in entries]
+    assert not any("editada" in n.lower() or "sin editar" in n.lower() for n in names)
+    assert any(n.endswith("/01 ONT.jpg") for n in names) and any("/Originales/01 ONT.jpg" in n for n in names)

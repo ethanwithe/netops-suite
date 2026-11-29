@@ -14,8 +14,12 @@ const KIND: Record<string, string> = { escaneo: "Escaneo", foto: "Foto", datos: 
 const ext = (n: string) => (n.split(".").pop() || "").toLowerCase();
 const isImg = (f: DFile) => ["jpg", "jpeg", "png", "webp", "gif", "bmp"].includes(ext(f.name)) || f.kind === "foto";
 const isPdf = (f: DFile) => ext(f.name) === "pdf";
-const isTxt = (f: DFile) => f.kind === "datos" && f.url.includes("fmt=txt");
 const icon = (f: DFile) => (isPdf(f) ? "📕" : ["doc", "docx"].includes(ext(f.name)) || f.url.includes("fmt=docx") ? "📘" : ["xls", "xlsx"].includes(ext(f.name)) || f.url.includes("fmt=xlsx") ? "📗" : ["ppt", "pptx"].includes(ext(f.name)) ? "📙" : ext(f.name) === "zip" ? "🗜️" : f.kind === "datos" ? "📝" : "📄");
+/** Página de lectura (Word, Excel, PowerPoint, ZIP, texto…) para cualquier archivo que no sea imagen ni PDF. */
+const previewUrl = (f: DFile) => {
+  const m = f.url.match(/\/client\/([^/]+)\/datos\?fmt=(\w+)/);
+  return m ? `/api/drive/preview?source=data&client_id=${m[1]}&fmt=${m[2]}` : `/api/drive/preview?source=${f.source}&name=${encodeURIComponent(f.name)}`;
+};
 const inl = (f: DFile) => (f.source === "output" ? f.url + (f.url.includes("?") ? "&" : "?") + "inline=true" : f.url);
 const SIZES = [{ k: "s", px: 84 }, { k: "m", px: 128 }, { k: "l", px: 190 }];
 const lsGet = (k: string, d: string) => { try { return localStorage.getItem(k) || d; } catch { return d; } };
@@ -206,14 +210,9 @@ function FileMenu({ f, onOpen, onDl, onMove, onDel }: { f: DFile; onOpen: () => 
   );
 }
 
-/** Vista previa: imágenes (con ◀ ▶), PDF y texto se ven aquí; el resto se descarga. */
+/** Vista previa: imágenes (con ◀ ▶) y PDF se ven directo; Word, Excel, PowerPoint, texto y ZIP se abren como página de lectura. */
 function Viewer({ f, list, onOpen, onClose, onDownload }: { f: DFile; list: DFile[]; onOpen: (f: DFile) => void; onClose: () => void; onDownload: () => void }) {
-  const [text, setText] = useState("");
   const idx = list.findIndex((x) => x.url === f.url);
-  useEffect(() => {
-    setText("");
-    if (isTxt(f)) fetch(f.url, { credentials: "include" }).then((r) => r.text()).then(setText).catch(() => setText("No se pudo leer."));
-  }, [f]);
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
@@ -234,10 +233,7 @@ function Viewer({ f, list, onOpen, onClose, onDownload }: { f: DFile; list: DFil
       <div className="relative flex min-h-0 flex-1 items-center justify-center p-2" onClick={(e) => e.stopPropagation()}>
         {isImg(f) && <img src={inl(f)} alt={f.name} className="max-h-full max-w-full object-contain" />}
         {isPdf(f) && <iframe src={inl(f)} title={f.name} className="h-full w-full max-w-4xl rounded bg-white" />}
-        {isTxt(f) && <pre className="max-h-full w-full max-w-3xl overflow-auto rounded bg-white p-3 text-xs">{text || "Cargando…"}</pre>}
-        {!isImg(f) && !isPdf(f) && !isTxt(f) && (
-          <div className="rounded bg-white p-6 text-center text-sm dark:bg-slate-900"><div className="mb-2 text-5xl">{icon(f)}</div>Este tipo de archivo no se puede ver aquí.<div className="mt-3"><button className="btn-primary" onClick={onDownload}>Descargar para abrirlo</button></div></div>
-        )}
+        {!isImg(f) && !isPdf(f) && <iframe src={previewUrl(f)} title={f.name} sandbox="" className="h-full w-full max-w-4xl rounded bg-white" />}
         {idx > 0 && <button className="absolute left-2 top-1/2 -translate-y-1/2 rounded-full bg-white/20 px-3 py-2 text-2xl text-white" onClick={() => onOpen(list[idx - 1])} aria-label="Anterior">‹</button>}
         {idx >= 0 && idx < list.length - 1 && <button className="absolute right-2 top-1/2 -translate-y-1/2 rounded-full bg-white/20 px-3 py-2 text-2xl text-white" onClick={() => onOpen(list[idx + 1])} aria-label="Siguiente">›</button>}
       </div>

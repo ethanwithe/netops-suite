@@ -164,6 +164,32 @@ def list_folder(path: str = "", q: str = "", versions: bool = False, actor: mode
     return {"crumbs": crumbs, "folders": folders, "files": [], "level": nxt, "total_clients": len(rows)}
 
 
+@router.get("/preview")
+def preview(source: str = "output", name: str = "", client_id: str = "", fmt: str = "",
+            actor: models.User = Depends(current_user), db: Session = Depends(get_db)):
+    """Abre cualquier archivo de la carpeta como página HTML de lectura (Word, Excel, PowerPoint, texto, ZIP…)."""
+    from app.services import file_preview as FP
+    if source == "data":
+        c = _client_visible(db, actor, client_id)
+        data, nm, _m = D.data_file(c, fmt if fmt in ("txt", "docx", "xlsx") else "txt")
+    else:
+        base = os.path.basename(name or "")
+        allowed = False
+        for c, _u in D.clients_in_scope(db, actor):
+            if any(f["name"] == base and f["source"] == source for f in D.client_files(db, c, versions=True)) or \
+               any(o["name"] == base for f in D.client_files(db, c, versions=True) for o in f.get("older", [])):
+                allowed = True
+                break
+        if not allowed:
+            raise HTTPException(404, "El archivo no existe.")
+        p = filestore.ensure_upload(base) if source == "upload" else filestore.ensure_output(base)
+        if not p or not p.is_file():
+            raise HTTPException(404, "El archivo no existe.")
+        data, nm = p.read_bytes(), base
+    return Response(FP.render(nm, data), media_type="text/html; charset=utf-8",
+                    headers={"Cache-Control": "no-store", "Content-Security-Policy": "sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'"})
+
+
 @router.get("/client/{client_id}/datos")
 def client_data(client_id: str, fmt: str = "txt", actor: models.User = Depends(current_user), db: Session = Depends(get_db)):
     c = _client_visible(db, actor, client_id)
