@@ -87,7 +87,7 @@ async def detect(file: UploadFile = File(...), _: models.User = Depends(current_
 
 
 @router.post("/preview")
-async def preview(file: UploadFile = File(...), corners: str = Form(""), modo: str = Form("documento"), rot: int = Form(0),
+async def preview(file: UploadFile = File(...), corners: str = Form(""), modo: str = Form("color_doc"), rot: int = Form(0),
                   recortar: bool = Form(True), _: models.User = Depends(current_user)):
     """Cómo quedará la hoja (JPEG pequeño) con esas esquinas y ese filtro."""
     im = await _open(file)
@@ -95,7 +95,7 @@ async def preview(file: UploadFile = File(...), corners: str = Form(""), modo: s
         c = _corners(json.loads(corners)) if corners else None
     except ValueError:
         c = None
-    mode = modo if modo in scan_docs.MODES else "documento"
+    mode = modo if modo in scan_docs.MODES else "color_doc"
     out, how = scan_docs.process_page(im, mode, rot, c, auto=recortar)
     out.thumbnail((1000, 1000))
     return Response(scan_docs.to_jpeg(out, 80), media_type="image/jpeg", headers={"X-Crop": how, "Cache-Control": "no-store"})

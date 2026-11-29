@@ -7,6 +7,7 @@ Escritura determinista: fecha fija y sin recomprimir (las fotos y PDF ya vienen 
 contenido da exactamente los mismos bytes en cualquier equipo.
 """
 import os
+import re
 import zipfile
 from typing import Callable, Optional
 
@@ -66,19 +67,21 @@ def plan_evidence(req: dict, resolve_upload: Callable[[Optional[str]], Optional[
     for it in items:
         sub = safe_name(it.get("lado_label") or "", "General") if use_sub else ""
         counters[sub] = counters.get(sub, 0) + 1
-        base = f"{counters[sub]:02d} {safe_name(it.get('nombre') or '')}"
+        nm = re.sub(r"\s*\((?:editada|sin editar)\)\s*$", "", it.get("nombre") or "", flags=re.I)   # nombres viejos: sin «(editada)»
+        base = f"{counters[sub]:02d} {safe_name(nm)}"
         folder = f"{root}/{sub}" if sub else root
         final = resolve_upload(it.get("path") or it.get("original_path"))
         orig = resolve_upload(it.get("original_path")) if it.get("original_path") else ""
         edited = bool(orig and it.get("path") and orig != final)
         if final and os.path.isfile(final):
             ext = os.path.splitext(final)[1] or ".jpg"
-            entries.append((f"{folder}/{unique(folder, base + (' (editada)' if edited else '') + ext)}", final))
+            entries.append((f"{folder}/{unique(folder, base + ext)}", final))
         else:
             missing += 1
         if edited and orig and os.path.isfile(orig):
             ext = os.path.splitext(orig)[1] or ".jpg"
-            entries.append((f"{folder}/{unique(folder, base + ' (sin editar)' + ext)}", orig))
+            ofolder = f"{folder}/Originales"       # misma foto sin editar, con el mismo nombre, en su propia carpeta
+            entries.append((f"{ofolder}/{unique(ofolder, base + ext)}", orig))
     folders = [(safe_name(l, "General") if use_sub else "") for l in labels]
     return root, entries, len(items), missing, folders
 

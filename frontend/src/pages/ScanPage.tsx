@@ -1,27 +1,29 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, apiErrorMessage } from "../api/client";
 import ClientPicker from "../components/ClientPicker";
+import ScanCamera from "../components/ScanCamera";
 import ScanEditor from "../components/ScanEditor";
-import { detectCorners, previewPage, rotatedBitmap } from "../utils/scanImage";
-import type { PageParams } from "../utils/scanImage";
 import Spinner from "../components/Spinner";
 import type { ClientRecord } from "../store/clients";
+import { detectCorners, previewPage, rotatedBitmap } from "../utils/scanImage";
+import type { PageParams } from "../utils/scanImage";
 
 interface Prefs { types: string[]; template: string; mode: string; formato: string; tokens: string[]; default_template: string }
 interface Page { id: number; file: File; url: string; params: PageParams; thumb: string; how: string; busy: boolean }
 interface Saved { files: { filename: string; url: string; bytes: number }[]; pages: number }
 
-const MODES: [string, string][] = [["documento", "Documento (fondo blanco, texto nítido)"], ["gris", "Escala de grises"], ["bn", "Blanco y negro (archivo más liviano)"], ["color", "Color original"]];
-const HOW: Record<string, string> = { auto: "Recortada sola", manual: "Ajustada a mano", enderezada: "Enderezada", ninguno: "Sin recorte" };
+const MODES: [string, string][] = [["color_doc", "Color mejorado"], ["documento", "Grises (documento)"], ["bn", "Blanco y negro"], ["gris", "Grises simple"], ["color", "Color de la foto"]];
+const HOW: Record<string, string> = { auto: "Recortada", manual: "Ajustada", enderezada: "Enderezada", ninguno: "Sin recorte", original: "Original" };
 
-/** Escanear documentos: tipo, cliente (guardado o nuevo, SOT opcional), hojas -> PDF o imágenes con nombre automático. */
+/** Escanear documentos: cámara en vivo que detecta, recorta y aplana la hoja; o fotos subidas. Todo en una sola pantalla. */
 export default function ScanPage() {
   const [prefs, setPrefs] = useState<Prefs | null>(null);
   const [tipo, setTipo] = useState("");
   const [nuevoTipo, setNuevoTipo] = useState("");
   const [sot, setSot] = useState(""); const [cliente, setCliente] = useState(""); const [cid, setCid] = useState(""); const [proyecto, setProyecto] = useState("");
   const [pages, setPages] = useState<Page[]>([]);
-  const [mode, setMode] = useState("documento");
+  const [mode, setMode] = useState("color_doc");
+  const [original, setOriginal] = useState(false);
   const [formato, setFormato] = useState("pdf");
   const [tpl, setTpl] = useState("");
   const [name, setName] = useState("");
@@ -29,14 +31,16 @@ export default function ScanPage() {
   const [err, setErr] = useState("");
   const [done, setDone] = useState<Saved | null>(null);
   const [showCfg, setShowCfg] = useState(false);
+  const [editing, setEditing] = useState<Page | null>(null);
+  const [cam, setCam] = useState(false);
   const seq = useRef(1);
+  const eff = original ? "original" : mode;
 
   useEffect(() => {
-    api.get<Prefs>("/scan/prefs").then((r) => { setPrefs(r.data); setTpl(r.data.template); setMode(r.data.mode); setFormato(r.data.formato); setTipo(r.data.types[0] || ""); })
+    api.get<Prefs>("/scan/prefs").then((r) => { setPrefs(r.data); setTpl(r.data.template); setMode(r.data.mode === "original" ? "color_doc" : r.data.mode); setFormato(r.data.formato); setTipo(r.data.types[0] || ""); })
       .catch((e) => setErr(apiErrorMessage(e, "No se pudo cargar la configuración.")));
   }, []);
-  useEffect(() => () => pages.forEach((p) => URL.revokeObjectURL(p.url)), []); // eslint-disable-line react-hooks/exhaustive-deps
-
+  useEffect(() => () => pages.forEach((p) => { URL.revokeObjectURL(p.url); if (p.thumb) URL.revokeObjectURL(p.thumb); }), []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!prefs) return;
     const t = window.setTimeout(() => {
@@ -50,28 +54,27 @@ export default function ScanPage() {
   const process = async (pg: Page, params: PageParams, detect: boolean) => {
     patch(pg.id, { busy: true });
     try {
-      const { blob } = await rotatedBitmap(pg.file, params.rot);
+      const { blob } = await rotatedBitmap(pg.file, params.rot, 1400);
       let pr = params;
-      if (detect && params.crop && !params.corners) { const c = await detectCorners(blob); pr = { ...params, corners: c }; }
+      if (detect && params.crop && !params.corners && params.modo !== "original") pr = { ...params, corners: await detectCorners(blob) };
       const r = await previewPage(blob, pr);
       setPages((all) => all.map((x) => { if (x.id !== pg.id) return x; if (x.thumb) URL.revokeObjectURL(x.thumb); return { ...x, params: pr, thumb: r.url, how: r.how, busy: false }; }));
     } catch { patch(pg.id, { busy: false }); }
   };
-  const add = (list: FileList | null) => {
-    if (!list) return;
-    const arr: Page[] = Array.from(list).filter((f) => f.type.startsWith("image/")).map((f) => ({
-      id: seq.current++, file: f, url: URL.createObjectURL(f), params: { rot: 0, corners: null, crop: true, modo: mode }, thumb: "", how: "", busy: true,
+  const queue = useRef<Promise<void>>(Promise.resolve());
+  const addFiles = (files: File[]) => {
+    const arr: Page[] = files.filter((f) => f.type.startsWith("image/")).map((f) => ({
+      id: seq.current++, file: f, url: URL.createObjectURL(f), params: { rot: 0, corners: null, crop: true, modo: eff }, thumb: "", how: "", busy: true,
     }));
+    if (!arr.length) return;
     setPages((p) => [...p, ...arr]); setDone(null);
-    void (async () => { for (const pg of arr) await process(pg, pg.params, true); })();   // una por una: no satura el servidor
-  };
-  const [editing, setEditing] = useState<Page | null>(null);
-  const changeMode = (m: string) => {
-    setMode(m);
-    void (async () => { for (const pg of pages) await process(pg, { ...pg.params, modo: m }, false); })();
+    for (const pg of arr) queue.current = queue.current.then(() => process(pg, pg.params, true));   // una por una
   };
   const move = (i: number, d: number) => setPages((p) => { const a = [...p]; const j = i + d; if (j < 0 || j >= a.length) return p; [a[i], a[j]] = [a[j], a[i]]; return a; });
-  const remove = (id: number) => setPages((p) => { const x = p.find((q) => q.id === id); if (x) URL.revokeObjectURL(x.url); return p.filter((q) => q.id !== id); });
+  const remove = (id: number) => setPages((p) => { const x = p.find((q) => q.id === id); if (x) { URL.revokeObjectURL(x.url); if (x.thumb) URL.revokeObjectURL(x.thumb); } return p.filter((q) => q.id !== id); });
+  const reprocessAll = (m: string) => { for (const pg of pages) queue.current = queue.current.then(() => process(pg, { ...pg.params, modo: m }, false)); };
+  const changeMode = (m: string) => { setMode(m); if (!original) reprocessAll(m); };
+  const toggleOriginal = (o: boolean) => { setOriginal(o); reprocessAll(o ? "original" : mode); };
 
   const pick = (c: ClientRecord) => { setSot(c.sot || ""); setCliente(c.nombre || ""); setCid(c.cid || ""); setProyecto(c.proy || ""); };
   const savePrefs = async (over: Partial<Prefs>) => {
@@ -92,112 +95,124 @@ export default function ScanPage() {
     if (r && tipo === t) setTipo(r.types[0]);
   };
 
-  const canSave = pages.length > 0 && !!tipo && (!!sot.trim() || !!cliente.trim()) && !busy;
+  const anyBusy = pages.some((p) => p.busy);
+  const canSave = pages.length > 0 && !!tipo && (!!sot.trim() || !!cliente.trim()) && !busy && !anyBusy;
   const save = async () => {
     setBusy(true); setErr(""); setDone(null);
     try {
       const fd = new FormData();
       fd.append("tipo", tipo); fd.append("sot", sot); fd.append("cliente", cliente); fd.append("cid", cid); fd.append("proyecto", proyecto);
-      fd.append("formato", formato); fd.append("modo", mode);
+      fd.append("formato", formato); fd.append("modo", eff);
       pages.forEach((p) => fd.append("files", p.file));
-      fd.append("params", JSON.stringify(pages.map((p) => ({ rot: p.params.rot, corners: p.params.crop ? p.params.corners : null, recortar: p.params.crop, modo: p.params.modo }))));
-      if (prefs && (tpl !== prefs.template || mode !== prefs.mode || formato !== prefs.formato)) await savePrefs({ template: tpl, mode, formato });
-      const r = await api.post<Saved>("/scan/save", fd, { timeout: 120000 });
+      fd.append("params", JSON.stringify(pages.map((p) => ({ rot: p.params.rot, corners: p.params.crop ? p.params.corners : null, recortar: p.params.crop && p.params.modo !== "original", modo: p.params.modo }))));
+      if (prefs && (tpl !== prefs.template || formato !== prefs.formato || (!original && mode !== prefs.mode))) await savePrefs({ template: tpl, mode, formato });
+      const r = await api.post<Saved>("/scan/save", fd, { timeout: 180000 });
       setDone(r.data);
-      pages.forEach((p) => URL.revokeObjectURL(p.url));
+      pages.forEach((p) => { URL.revokeObjectURL(p.url); if (p.thumb) URL.revokeObjectURL(p.thumb); });
       setPages([]);
     } catch (e) { setErr(apiErrorMessage(e, "No se pudo guardar el escaneo.")); } finally { setBusy(false); }
   };
 
-  const chips = useMemo(() => prefs?.types || [], [prefs]);
   if (!prefs) return <div className="card text-sm">{err || <span className="inline-flex items-center gap-2"><Spinner />Cargando…</span>}</div>;
+  const lastThumb = [...pages].reverse().find((p) => p.thumb)?.thumb;
   return (
-    <div className="space-y-3">
-      <h2 className="page-title">Escanear documentos</h2>
-
-      <div className="card space-y-2">
-        <div className="text-sm font-semibold">1. Tipo de documento</div>
-        <div className="flex flex-wrap gap-2">
-          {chips.map((t) => (
-            <span key={t} className={`inline-flex items-center gap-1 rounded-full border px-3 py-1 text-sm ${tipo === t ? "border-brand-600 bg-brand-600 text-white" : "border-slate-300"}`}>
-              <button onClick={() => setTipo(t)}>{t}</button>
-              {chips.length > 1 && <button className="opacity-60 hover:opacity-100" title="Quitar de la lista" onClick={() => void delType(t)}>×</button>}
-            </span>
-          ))}
-        </div>
-        <div className="flex gap-2">
-          <input className="input max-w-xs" placeholder="Crear otro tipo (ej. Acta de mantenimiento)" value={nuevoTipo} onChange={(e) => setNuevoTipo(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") void addType(); }} />
-          <button className="btn-secondary text-xs" disabled={!nuevoTipo.trim()} onClick={() => void addType()}>Agregar</button>
-        </div>
-      </div>
-
-      <div className="card space-y-2">
-        <div className="flex items-center gap-3"><div className="text-sm font-semibold">2. Cliente</div><ClientPicker onPick={pick} /></div>
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-4">
-          <label className="text-xs">SOT (opcional)<input className="input mt-1" value={sot} onChange={(e) => setSot(e.target.value)} /></label>
-          <label className="text-xs sm:col-span-2">Nombre del cliente<input className="input mt-1" value={cliente} onChange={(e) => setCliente(e.target.value)} /></label>
-          <label className="text-xs">CID (opcional)<input className="input mt-1" value={cid} onChange={(e) => setCid(e.target.value)} /></label>
-        </div>
-        <p className="text-[11px] text-slate-500">Si el cliente no existe se crea y queda guardado para las demás ventanas.</p>
-      </div>
-
-      <div className="card space-y-2">
-        <div className="text-sm font-semibold">3. Hojas <span className="text-xs font-normal text-slate-500">· se recortan y enderezan solas; toca una hoja para ajustar las esquinas, girar o cambiar el filtro</span></div>
-        <div className="flex flex-wrap gap-2">
-          <label className="btn-primary cursor-pointer text-xs">Tomar foto<input className="hidden" type="file" accept="image/*" capture="environment" onChange={(e) => { add(e.target.files); e.target.value = ""; }} /></label>
-          <label className="btn-secondary cursor-pointer text-xs">Subir imágenes<input className="hidden" type="file" accept="image/*" multiple onChange={(e) => { add(e.target.files); e.target.value = ""; }} /></label>
-          {pages.length > 0 && <button className="btn-secondary text-xs" onClick={() => { pages.forEach((p) => URL.revokeObjectURL(p.url)); setPages([]); }}>Quitar todas</button>}
-        </div>
-        {pages.length > 0 && (
-          <div className="grid grid-cols-3 gap-2 sm:grid-cols-5 lg:grid-cols-7">
-            {pages.map((p, i) => (
-              <div key={p.id} className="rounded border border-slate-200 p-1 text-center dark:border-slate-700">
-                <button className="relative block w-full" title="Ajustar recorte" onClick={() => setEditing(p)}>
-                  <img src={p.thumb || p.url} alt={`Hoja ${i + 1}`} className="h-28 w-full rounded object-contain" />
-                  {p.busy && <span className="absolute inset-0 flex items-center justify-center bg-white/60"><Spinner /></span>}
-                </button>
-                <div className="text-[10px] text-slate-500">{p.busy ? "Procesando…" : HOW[p.how] || ""}</div>
-                <div className="mt-1 flex items-center justify-center gap-1 text-[11px]">
-                  <button disabled={i === 0} onClick={() => move(i, -1)}>◀</button><span>{i + 1}</span><button disabled={i === pages.length - 1} onClick={() => move(i, 1)}>▶</button>
-                  <button className="ml-1 text-red-500" onClick={() => remove(p.id)}>Quitar</button>
-                </div>
+    <div className="space-y-2 pb-16">
+      <div className="grid grid-cols-1 gap-2 lg:grid-cols-[340px_1fr]">
+        {/* ---------- datos (izquierda en pantallas grandes) ---------- */}
+        <div className="card space-y-2 !p-2.5">
+          <div>
+            <div className="mb-1 text-xs font-semibold text-slate-500">TIPO</div>
+            <div className="flex flex-wrap gap-1">
+              {prefs.types.map((t) => (
+                <span key={t} className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs ${tipo === t ? "border-brand-600 bg-brand-600 text-white" : "border-slate-300"}`}>
+                  <button onClick={() => setTipo(t)}>{t}</button>
+                  {prefs.types.length > 1 && <button className="opacity-60 hover:opacity-100" title="Quitar" onClick={() => void delType(t)}>×</button>}
+                </span>
+              ))}
+            </div>
+            <div className="mt-1 flex gap-1">
+              <input className="input !py-1 text-xs" placeholder="+ otro tipo" value={nuevoTipo} onChange={(e) => setNuevoTipo(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") void addType(); }} />
+              <button className="btn-secondary !px-2 !py-1 text-xs" disabled={!nuevoTipo.trim()} onClick={() => void addType()}>Agregar</button>
+            </div>
+          </div>
+          <div>
+            <div className="mb-1 flex items-center justify-between"><span className="text-xs font-semibold text-slate-500">CLIENTE</span><ClientPicker onPick={pick} /></div>
+            <div className="grid grid-cols-2 gap-1.5">
+              <input className="input !py-1 text-sm" placeholder="SOT (opcional)" value={sot} onChange={(e) => setSot(e.target.value)} />
+              <input className="input !py-1 text-sm" placeholder="CID (opcional)" value={cid} onChange={(e) => setCid(e.target.value)} />
+              <input className="input col-span-2 !py-1 text-sm" placeholder="Nombre del cliente" value={cliente} onChange={(e) => setCliente(e.target.value)} />
+            </div>
+          </div>
+          <div>
+            <div className="flex items-center justify-between text-xs"><span className="font-semibold text-slate-500">ARCHIVO</span>
+              <button className="text-brand-600 underline" onClick={() => setShowCfg(!showCfg)}>{showCfg ? "ocultar" : "cambiar formato"}</button></div>
+            <div className="break-all rounded bg-slate-100 px-2 py-1 font-mono text-xs dark:bg-slate-800">{name || "…"}{formato === "pdf" ? ".pdf" : ".jpg"}</div>
+            {showCfg && (
+              <div className="mt-1 space-y-1 text-xs">
+                <input className="input !py-1" value={tpl} onChange={(e) => setTpl(e.target.value)} />
+                <div className="flex flex-wrap items-center gap-1">{prefs.tokens.map((t) => <button key={t} className="rounded border border-slate-300 px-1" onClick={() => setTpl((v) => `${v}${v && !v.endsWith("_") ? "_" : ""}{${t}}`)}>{`{${t}}`}</button>)}
+                  <button className="underline" onClick={() => setTpl(prefs.default_template)}>restablecer</button></div>
               </div>
-            ))}
+            )}
           </div>
-        )}
-        <div className="flex flex-wrap items-center gap-3 text-sm">
-          <label>Mejora <select className="input ml-1 w-72" value={mode} onChange={(e) => changeMode(e.target.value)}>{MODES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>
-          <label>Formato <select className="input ml-1 w-40" value={formato} onChange={(e) => setFormato(e.target.value)}><option value="pdf">PDF (una sola hoja por página)</option><option value="imagen">Imágenes (JPG)</option></select></label>
+        </div>
+
+        {/* ---------- hojas (derecha) ---------- */}
+        <div className="card space-y-2 !p-2.5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button className="btn-primary !py-1.5 text-sm" onClick={() => setCam(true)}>📷 Escanear con cámara</button>
+            <label className="btn-secondary cursor-pointer !py-1.5 text-sm">Subir fotos<input className="hidden" type="file" accept="image/*" multiple onChange={(e) => { addFiles(Array.from(e.target.files || [])); e.target.value = ""; }} /></label>
+            <label className="btn-secondary cursor-pointer !py-1.5 text-sm sm:hidden">Foto del teléfono<input className="hidden" type="file" accept="image/*" capture="environment" onChange={(e) => { addFiles(Array.from(e.target.files || [])); e.target.value = ""; }} /></label>
+            {pages.length > 0 && <button className="text-xs text-slate-500 underline" onClick={() => { pages.forEach((p) => { URL.revokeObjectURL(p.url); if (p.thumb) URL.revokeObjectURL(p.thumb); }); setPages([]); }}>Quitar todas</button>}
+            <span className="ml-auto inline-flex overflow-hidden rounded border border-slate-300 text-xs">
+              <button className={`px-2.5 py-1 ${!original ? "bg-brand-600 text-white" : ""}`} onClick={() => toggleOriginal(false)}>Escaneado</button>
+              <button className={`px-2.5 py-1 ${original ? "bg-brand-600 text-white" : ""}`} onClick={() => toggleOriginal(true)}>Dejar original</button>
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <label className={original ? "opacity-40" : ""}>Mejora <select className="input !w-44 !py-0.5 text-xs" disabled={original} value={mode} onChange={(e) => changeMode(e.target.value)}>{MODES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>
+            <label>Formato <select className="input !w-28 !py-0.5 text-xs" value={formato} onChange={(e) => setFormato(e.target.value)}><option value="pdf">PDF</option><option value="imagen">Imágenes</option></select></label>
+            <span className="text-slate-500">{original ? "Se guarda la foto tal cual, sin recorte ni filtro." : "Recorta, endereza y quita arrugas y sombras."}</span>
+          </div>
+          {pages.length === 0 ? (
+            <button className="flex h-32 w-full items-center justify-center rounded border-2 border-dashed border-slate-300 text-sm text-slate-500" onClick={() => setCam(true)}>Toca para escanear la primera hoja</button>
+          ) : (
+            <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-4 xl:grid-cols-6">
+              {pages.map((p, i) => (
+                <div key={p.id} className="rounded border border-slate-200 p-1 dark:border-slate-700">
+                  <button className="relative block w-full" title="Ajustar" onClick={() => setEditing(p)}>
+                    <img src={p.thumb || p.url} alt={`Hoja ${i + 1}`} className="h-32 w-full rounded bg-white object-contain" />
+                    {p.busy && <span className="absolute inset-0 flex items-center justify-center bg-white/60"><Spinner /></span>}
+                    <span className="absolute left-1 top-1 rounded bg-black/60 px-1 text-[10px] text-white">{i + 1}</span>
+                  </button>
+                  <div className="mt-0.5 flex items-center justify-between text-[10px] text-slate-500">
+                    <span>{p.busy ? "…" : HOW[p.how] || ""}</span>
+                    <span className="flex gap-1"><button disabled={i === 0} onClick={() => move(i, -1)}>◀</button><button disabled={i === pages.length - 1} onClick={() => move(i, 1)}>▶</button><button className="text-red-500" onClick={() => remove(p.id)}>✕</button></span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+          {done && (
+            <div className="rounded border border-emerald-300 bg-emerald-50 p-2 text-xs dark:bg-emerald-950/30">
+              <b className="text-emerald-700">Guardado en la carpeta del cliente ({done.pages} hoja{done.pages === 1 ? "" : "s"})</b>
+              {done.files.map((f) => <a key={f.filename} href={f.url} target="_blank" rel="noreferrer" className="block break-all text-brand-600 hover:underline">{f.filename} ({Math.round(f.bytes / 1024)} KB)</a>)}
+            </div>
+          )}
         </div>
       </div>
 
-      {editing && <ScanEditor file={editing.file} initial={editing.params} onClose={() => setEditing(null)} onApply={(pr) => { const pg = editing; setEditing(null); void process(pg, pr, false); }} />}
-
-      <div className="card space-y-2">
-        <div className="flex items-center gap-3 text-sm"><span className="font-semibold">4. Nombre del archivo</span>
-          <button className="text-xs text-brand-600 underline" onClick={() => setShowCfg(!showCfg)}>{showCfg ? "Ocultar formato" : "Cambiar formato"}</button></div>
-        <div className="rounded bg-slate-100 px-3 py-2 font-mono text-sm dark:bg-slate-800">{name || "…"}{formato === "pdf" ? ".pdf" : ".jpg"}</div>
-        {showCfg && (
-          <div className="space-y-1 text-xs">
-            <input className="input" value={tpl} onChange={(e) => setTpl(e.target.value)} />
-            <div className="flex flex-wrap items-center gap-1">Datos: {prefs.tokens.map((t) => <button key={t} className="rounded border border-slate-300 px-1.5" onClick={() => setTpl((v) => `${v}${v && !v.endsWith("_") ? "_" : ""}{${t}}`)}>{`{${t}}`}</button>)}
-              <button className="ml-2 underline" onClick={() => setTpl(prefs.default_template)}>Restablecer</button></div>
-            <p className="text-slate-500">Separa las partes con «_». Si falta un dato (por ejemplo la SOT), esa parte se omite. Se guarda para tu usuario.</p>
-          </div>
-        )}
+      {/* ---------- barra de guardado fija: no hay que bajar ---------- */}
+      <div className="fixed inset-x-0 bottom-0 z-30 flex items-center gap-2 border-t border-slate-200 bg-white/95 px-3 py-2 backdrop-blur dark:border-slate-700 dark:bg-slate-900/95 lg:left-[var(--sidebar-w,0px)]" style={{ paddingBottom: "max(8px, env(safe-area-inset-bottom))" }}>
+        <button className="btn-primary flex-1 sm:flex-none" disabled={!canSave} onClick={() => void save()}>
+          {busy ? <span className="inline-flex items-center gap-2"><Spinner />Guardando…</span> : `Guardar (${pages.length} hoja${pages.length === 1 ? "" : "s"})`}
+        </button>
+        <span className="truncate text-xs text-slate-500">{!tipo ? "Elige el tipo" : !(sot.trim() || cliente.trim()) ? "Falta el cliente o la SOT" : anyBusy ? "Procesando hojas…" : ""}</span>
+        {err && <span className="truncate text-xs text-red-600">{err}</span>}
       </div>
 
-      <div className="flex flex-wrap items-center gap-3">
-        <button className="btn-primary" disabled={!canSave} onClick={() => void save()}>{busy ? <span className="inline-flex items-center gap-2"><Spinner />Procesando…</span> : `Guardar escaneo (${pages.length} hoja${pages.length === 1 ? "" : "s"})`}</button>
-        {err && <span className="text-sm text-red-600">{err}</span>}
-      </div>
-      {done && (
-        <div className="card space-y-1 text-sm">
-          <div className="font-semibold text-emerald-700">Guardado en la carpeta del cliente ({done.pages} hoja{done.pages === 1 ? "" : "s"})</div>
-          {done.files.map((f) => <a key={f.filename} href={f.url} download={f.filename} target="_blank" rel="noreferrer" className="block break-all text-brand-600 hover:underline">Descargar {f.filename} ({Math.round(f.bytes / 1024)} KB)</a>)}
-          <p className="text-[11px] text-slate-500">Si ya existía uno con ese nombre, el anterior se conservó con su fecha.</p>
-        </div>
-      )}
+      {cam && <ScanCamera count={pages.length} lastThumb={lastThumb} onCapture={(f) => addFiles([f])} onClose={() => setCam(false)} />}
+      {editing && <ScanEditor file={editing.file} initial={editing.params} onClose={() => setEditing(null)} onApply={(pr) => { const pg = editing; setEditing(null); queue.current = queue.current.then(() => process(pg, pr, false)); }} />}
     </div>
   );
 }

@@ -61,7 +61,7 @@ def get_upload(filename: str):
 
 
 @router.get("/outputs/{filename}")
-def get_output(filename: str):
+def get_output(filename: str, inline: bool = False):
     filename = _safe_output(filename)
     path = filestore.ensure_output(filename) or (OUTPUTS_DIR / filename)
     if not path.is_file():
@@ -72,7 +72,8 @@ def get_output(filename: str):
         "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         "pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
     }.get(ext) or mimetypes.guess_type(filename)[0] or "application/octet-stream"
-    return FileResponse(str(path), media_type=media, filename=filename, headers={"Cache-Control": "no-store"})
+    return FileResponse(str(path), media_type=media, filename=filename, headers={"Cache-Control": "no-store"},
+                        content_disposition_type="inline" if inline else "attachment")
 
 
 @router.get("/telegram/status")

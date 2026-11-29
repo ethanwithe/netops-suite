@@ -873,7 +873,7 @@ function RunTab({
             if (editing.extra) {
               const e = s.extras.find((x) => x.id === editing.id);
               // La foto de la carpeta se conserva; la editada se agrega como otra foto.
-              if (e) addExtra(tipo, { ...e, id: `e${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`, nombre: `${(e.nombre || "foto").replace(/ \(editada\)$/, "")} (editada)`, path: p, url: u, originalPath: "", originalUrl: "", rawPath: "", rawUrl: "", stampLines: undefined, stampPos: undefined, trashed: undefined, ...st });
+              if (e) addExtra(tipo, { ...e, id: `e${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`, nombre: (e.nombre || "foto").replace(/ \((?:editada|original)\)$/, ""), path: p, url: u, originalPath: "", originalUrl: "", rawPath: "", rawUrl: "", stampLines: undefined, stampPos: undefined, trashed: undefined, ...st });
             } else {
               const cell = sections.find((x) => x.id === editing.sid)?.cells.find((x) => x.id === editing.id);
               if (editing.sid) patchCell(tipo, editing.sid, editing.id, { imagePath: p, imageUrl: u, originalPath: cell?.originalPath || cell?.imagePath, originalUrl: cell?.originalUrl || cell?.imageUrl, ...st });

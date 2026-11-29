@@ -411,8 +411,8 @@ export function syncCarpeta(tipo: FotoTipo): void {
       const have = new Set([...(c.mp ?? []), ...extras.map((e) => e.path), ...add.map((e) => e.path)]);
       const nombre = c.descripcion || "foto";
       const want: { path: string; url: string; nombre: string }[] = [];
-      if (c.originalPath) want.push({ path: c.originalPath, url: c.originalUrl || "", nombre });
-      want.push({ path: c.imagePath, url: c.imageUrl, nombre: c.originalPath ? `${nombre} (editada)` : nombre });
+      if (c.originalPath) want.push({ path: c.originalPath, url: c.originalUrl || "", nombre: `${nombre} (original)` });
+      want.push({ path: c.imagePath, url: c.imageUrl, nombre });
       const mp = [...(c.mp ?? [])];
       for (const w of want) {
         if (!w.path || mp.includes(w.path)) continue;
