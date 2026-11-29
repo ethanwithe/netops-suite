@@ -221,7 +221,11 @@ def test_archivos_carpetas_zip_y_datos(client):
     mine = [f for f in cls["folders"] if f["name"] == "SOT 7770001 CID CID55 CLIENTE DRIVE"]
     assert mine
     inside = client.get("/api/drive/list", params={"path": mine[0]["path"]}).json()
-    assert inside["level"] == "files" and any(f["kind"] == "escaneo" for f in inside["files"])
+    assert inside["level"] == "files" and [f["name"] for f in inside["folders"]] == ["Escaneos"]       # los escaneos van en su carpeta
+    esc = client.get("/api/drive/list", params={"path": inside["folders"][0]["path"]}).json()
+    assert any(f["kind"] == "escaneo" for f in esc["files"]) and esc["crumbs"][-1]["name"] == "Escaneos"
+    pdf = esc["files"][0]
+    assert client.get(pdf["url"], params={"inline": "true"}).headers["content-disposition"].startswith("inline")
     assert [d["k"] for d in inside["datos"]][:4] == ["SOT", "CID", "Cliente", "Fecha"]
     cid = inside["client_id"]
     txt = client.get(f"/api/drive/client/{cid}/datos", params={"fmt": "txt"})
@@ -313,3 +317,29 @@ def test_personalizacion_por_contrata(client):
     months = c.get("/api/drive/list", params={"path": users["folders"][0]["path"]}).json()
     cls = c.get("/api/drive/list", params={"path": months["folders"][0]["path"]}).json()
     assert [f["name"] for f in cls["folders"]] == ["PRY9 - 123456 - ANA LOPEZ"]
+
+
+def test_archivos_borrar_y_mover(client):
+    import io
+    from PIL import Image
+    buf = io.BytesIO(); Image.new("RGB", (200, 300), (250, 250, 250)).save(buf, "JPEG")
+
+    def scan(cli, sot):
+        r = client.post("/api/scan/save", data={"tipo": "Acta de retiro", "sot": sot, "cliente": "Mov " + sot},
+                        files=[("files", ("a.jpg", buf.getvalue(), "image/jpeg"))])
+        assert r.status_code == 200, r.text
+        return r.json()
+    a, b = scan(client, "8880001"), scan(client, "8880002")
+    fn = a["files"][0]["filename"]
+    ida, idb = a["client"]["id"], b["client"]["id"]
+    assert client.post("/api/drive/file/move", json={"client_id": ida, "name": fn, "to_client_id": idb}).status_code == 200
+    assert not any(r.get("filename") == fn for r in client.get(f"/api/clients/by-sot/8880001").json()["reportes"])
+    assert any(r.get("filename") == fn for r in client.get(f"/api/clients/by-sot/8880002").json()["reportes"])
+    assert client.post("/api/drive/file/delete", json={"client_id": ida, "name": fn}).status_code == 404       # ya no está ahí
+    d = client.post("/api/drive/file/delete", json={"client_id": idb, "name": fn})
+    assert d.status_code == 200 and d.json()["removed"] >= 1
+    assert client.get(f"/api/files/outputs/{fn}").status_code == 404
+    mv = client.post(f"/api/drive/client/{idb}/move", json={"year": 2024, "month": 3})
+    assert mv.status_code == 200 and mv.json()["fecha"].startswith("2024-03")
+    assert client.post(f"/api/drive/client/{idb}/trash").status_code == 200
+    assert client.get("/api/clients/by-sot/8880002").status_code == 404

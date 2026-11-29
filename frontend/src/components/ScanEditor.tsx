@@ -4,7 +4,7 @@ import { detectCorners, previewPage, rotatedBitmap } from "../utils/scanImage";
 import type { Corners, PageParams } from "../utils/scanImage";
 
 const FULL: Corners = [[0.02, 0.02], [0.98, 0.02], [0.98, 0.98], [0.02, 0.98]];
-const MODES: [string, string][] = [["documento", "Documento"], ["gris", "Grises"], ["bn", "Blanco y negro"], ["color", "Color"]];
+const MODES: [string, string][] = [["color_doc", "Color mejorado"], ["documento", "Grises (documento)"], ["bn", "Blanco y negro"], ["gris", "Grises simple"], ["original", "Original (sin cambios)"]];
 
 /** Ajuste de una hoja: 4 esquinas que se arrastran, girar, filtro y vista previa del resultado. */
 export default function ScanEditor({ file, initial, onApply, onClose }: { file: File; initial: PageParams; onApply: (p: PageParams) => void; onClose: () => void }) {

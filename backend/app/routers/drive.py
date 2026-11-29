@@ -14,6 +14,7 @@ from urllib.parse import quote, unquote
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse, Response
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 from starlette.background import BackgroundTask
 
@@ -25,6 +26,7 @@ from app.services import filestore
 
 router = APIRouter(prefix="/api/drive", tags=["drive"])
 MAX_ZIP_FILES = 3000
+GROUPS = {"fotos": "Fotos", "escaneos": "Escaneos"}
 
 
 def _tpl(db: Session, actor: models.User) -> str:
@@ -40,7 +42,7 @@ def _parse(path: str) -> Dict[str, str]:
     parts = {}
     for seg in [s for s in (path or "").split("/") if s]:
         k, _, v = seg.partition(":")
-        if k in ("y", "u", "m", "c") and v:
+        if k in ("y", "u", "m", "c", "g") and v:
             parts[k] = v
     return parts
 
@@ -87,6 +89,9 @@ def _crumbs(db, actor, parts):
             c = db.get(models.Client, parts[lv])
             label = D.folder_name(c, _tpl(db, actor)) if c else "Cliente"
         out.append({"name": label, "path": "/".join(acc)})
+    if "g" in parts and "c" in parts:
+        acc.append(f"g:{parts['g']}")
+        out.append({"name": GROUPS.get(parts["g"], parts["g"]), "path": "/".join(acc)})
     return out
 
 
@@ -104,16 +109,28 @@ def list_folder(path: str = "", q: str = "", versions: bool = False, actor: mode
     crumbs = _crumbs(db, actor, parts)
     # nivel actual = primer nivel que aún no está en la ruta
     nxt = next((lv for lv in levels if lv not in parts), None)
+    folders: List[dict] = []
     if nxt is None:                       # dentro de la carpeta de un cliente: sus archivos
         if not rows:
             raise HTTPException(404, "La carpeta no existe.")
         c = rows[0][0]
-        files = D.client_files(db, c, versions)
-        for fmt, lab in (("txt", "TXT"), ("docx", "Word"), ("xlsx", "Excel")):
-            files.append({"name": f"Datos del cliente ({lab})", "label": f"Datos del cliente ({lab})", "kind": "datos", "at": "", "by": "",
-                          "url": f"/api/drive/client/{c.id}/datos?fmt={fmt}", "source": "generated"})
-        return {"crumbs": crumbs, "folders": [], "files": files, "level": "files", "client_id": c.id,
-                "datos": [{"k": k, "v": v} for k, v in D.data_rows(c)]}
+        allf = D.client_files(db, c, versions)
+        g = parts.get("g", "")
+        base = path.strip("/")
+        if g:
+            files = [f for f in allf if f.get("group") == g]
+            folders = []
+        else:
+            files = [f for f in allf if not f.get("group")]
+            for key, label in GROUPS.items():
+                n = sum(1 for f in allf if f.get("group") == key)
+                if n:
+                    folders.append({"name": label, "key": key, "path": f"{base}/g:{key}", "count": n, "unit": "archivo(s)", "last": "", "group": key})
+            for fmt, lab in (("txt", "TXT"), ("docx", "Word"), ("xlsx", "Excel")):
+                files.append({"name": f"Datos del cliente ({lab})", "label": f"Datos del cliente ({lab})", "kind": "datos", "at": "", "by": "",
+                              "url": f"/api/drive/client/{c.id}/datos?fmt={fmt}", "source": "generated", "group": "", "client_id": c.id})
+        return {"crumbs": crumbs, "folders": folders, "files": files, "level": "files", "client_id": c.id,
+                "datos": [] if g else [{"k": k, "v": v} for k, v in D.data_rows(c)]}
     groups: Dict[str, dict] = {}
     names = _users(db, {u for _, uids in rows for u in uids}) if nxt == "u" else {}
     for c, uids in rows:
@@ -143,7 +160,7 @@ def list_folder(path: str = "", q: str = "", versions: bool = False, actor: mode
     if nxt == "c":
         for g in folders:
             c = db.get(models.Client, g["key"])
-            g["count"] = len(D.client_files(db, c)) + 3
+            g["count"] = len([f for f in D.client_files(db, c)]) + 3
     return {"crumbs": crumbs, "folders": folders, "files": [], "level": nxt, "total_clients": len(rows)}
 
 
@@ -201,6 +218,8 @@ def zip_folder(path: str = "", actor: models.User = Depends(current_user), db: S
             head.append(_safe(D.folder_name(c, _tpl(db, actor))))
             base = "/".join(head)
             files = D.client_files(db, c, versions=True)
+            if parts.get("g"):
+                files = [f for f in files if f.get("group") == parts["g"]]
             for f in files:
                 for item in [f] + [dict(o, source=f.get("source", "output")) for o in f.get("older", [])]:
                     if n >= MAX_ZIP_FILES:
@@ -208,7 +227,7 @@ def zip_folder(path: str = "", actor: models.User = Depends(current_user), db: S
                     data = _read(item)
                     if data is None:
                         continue
-                    sub = "Fotos/" if f["kind"] == "foto" else ("Anteriores/" if item is not f else "")
+                    sub = ("Fotos/" if f["kind"] == "foto" else ("Escaneos/" if f.get("group") == "escaneos" else "")) + ("Anteriores/" if item is not f else "")
                     arc = f"{base}/{sub}{_safe(item['name'])}"
                     k = 1
                     while arc in used:
@@ -218,7 +237,7 @@ def zip_folder(path: str = "", actor: models.User = Depends(current_user), db: S
                     used.add(arc)
                     z.writestr(arc, data)
                     n += 1
-            for fmt in ("txt", "docx", "xlsx"):
+            for fmt in (() if parts.get("g") else ("txt", "docx", "xlsx")):
                 data, nm, _m = D.data_file(c, fmt)
                 z.writestr(f"{base}/{_safe(nm)}", data)
                 n += 1
@@ -228,3 +247,90 @@ def zip_folder(path: str = "", actor: models.User = Depends(current_user), db: S
     label = _crumbs(db, actor, parts)[-1]["name"] if parts else "Archivos"
     return FileResponse(tmp.name, media_type="application/zip", filename=_safe(label) + ".zip",
                         headers={"Cache-Control": "no-store"}, background=BackgroundTask(os.unlink, tmp.name))
+
+
+# ---------------------------------------------------------------- borrar y mover
+class FileRef(BaseModel):
+    client_id: str
+    name: str
+
+
+class MoveFileIn(FileRef):
+    to_client_id: str
+
+
+class MoveClientIn(BaseModel):
+    year: int = Field(ge=2000, le=2100)
+    month: int = Field(ge=1, le=12)
+
+
+def _referenced_elsewhere(db: Session, name: str, except_client: str) -> bool:
+    for c in db.query(models.Client).filter(models.Client.id != except_client).all():
+        if any(r.get("filename") == name for r in (c.reportes or [])):
+            return True
+    return False
+
+
+@router.post("/file/delete")
+def delete_file(p: FileRef, actor: models.User = Depends(current_user), db: Session = Depends(get_db)):
+    """Quita un reporte o escaneo de la carpeta del cliente (con sus versiones anteriores). Las fotos se quitan desde su ventana."""
+    c = _client_visible(db, actor, p.client_id)
+    reps = list(c.reportes or [])
+    hit = [r for r in reps if r.get("filename") == p.name]
+    if not hit:
+        raise HTTPException(404, "Ese archivo no está en la carpeta (las fotos se quitan desde el reporte fotográfico).")
+    stem = re.sub(r"\.[A-Za-z0-9]{1,5}$", "", p.name)
+    gone = {r["filename"] for r in reps if r.get("filename") == p.name or (r.get("tipo") == "anterior" and re.sub(r"_anterior_\d{8}-\d{4}", "", r.get("filename", "")).startswith(stem))}
+    c.reportes = [r for r in reps if r.get("filename") not in gone]
+    for n in gone:
+        if not _referenced_elsewhere(db, n, c.id):
+            from app.services import retention
+            retention._drop_file(db, n)
+    from app.auth import log_activity
+    log_activity(db, actor, "archivo_borrado", f"SOT {c.sot or '-'} · {p.name}", c.id)
+    db.commit()
+    return {"ok": True, "removed": len(gone)}
+
+
+@router.post("/file/move")
+def move_file(p: MoveFileIn, actor: models.User = Depends(current_user), db: Session = Depends(get_db)):
+    """Pasa un reporte o escaneo a la carpeta de otro cliente."""
+    if p.client_id == p.to_client_id:
+        raise HTTPException(400, "Ya está en esa carpeta.")
+    a, b = _client_visible(db, actor, p.client_id), _client_visible(db, actor, p.to_client_id)
+    reps = list(a.reportes or [])
+    stem = re.sub(r"\.[A-Za-z0-9]{1,5}$", "", p.name)
+    moving = [r for r in reps if r.get("filename") == p.name or (r.get("tipo") == "anterior" and re.sub(r"_anterior_\d{8}-\d{4}", "", r.get("filename", "")).startswith(stem))]
+    if not any(r.get("filename") == p.name for r in moving):
+        raise HTTPException(404, "Ese archivo no está en la carpeta.")
+    names = {r["filename"] for r in moving}
+    dest = [r for r in (b.reportes or []) if r.get("filename") not in names]
+    a.reportes = [r for r in reps if r.get("filename") not in names]
+    b.reportes = dest + moving
+    from app.auth import log_activity
+    log_activity(db, actor, "archivo_movido", f"{p.name}: SOT {a.sot or '-'} -> {b.sot or '-'}", b.id)
+    db.commit()
+    return {"ok": True}
+
+
+@router.post("/client/{client_id}/move")
+def move_client(client_id: str, p: MoveClientIn, actor: models.User = Depends(current_user), db: Session = Depends(get_db)):
+    """Cambia la carpeta de año/mes de un cliente (cambia su fecha, conservando el día)."""
+    c = _client_visible(db, actor, client_id)
+    day = min(D.when(c).day, 28)
+    c.fecha = f"{p.year:04d}-{p.month:02d}-{day:02d}"
+    from app.auth import log_activity
+    log_activity(db, actor, "cliente_movido", f"SOT {c.sot or '-'} -> {c.fecha[:7]}", c.id)
+    db.commit()
+    return {"ok": True, "fecha": c.fecha}
+
+
+@router.post("/client/{client_id}/trash")
+def trash_client(client_id: str, actor: models.User = Depends(current_user), db: Session = Depends(get_db)):
+    """Manda la carpeta del cliente a la papelera (recuperable desde Mis clientes)."""
+    c = _client_visible(db, actor, client_id)
+    c.deleted_at, c.deleted_by = dt.datetime.utcnow(), actor.id
+    from app.auth import log_activity
+    log_activity(db, actor, "cliente_a_papelera", f"SOT {c.sot or '-'}", c.id)
+    db.commit()
+    return {"ok": True}

@@ -80,7 +80,8 @@ def client_files(db: Session, c: models.Client, versions: bool = False) -> List[
         if not fn or r.get("tipo") == "anterior":
             continue
         d = {"name": fn, "label": r.get("nombre") or fn, "kind": r.get("tipo") or "reporte", "url": r.get("url") or "",
-             "at": r.get("generado", ""), "by": r.get("por", ""), "source": "output"}
+             "at": r.get("generado", ""), "by": r.get("por", ""), "source": "output",
+             "group": "escaneos" if r.get("tipo") == "escaneo" else "", "client_id": c.id}
         if versions and fn in older:
             d["older"] = [{"name": o["filename"], "label": o.get("nombre", ""), "url": o.get("url", ""), "at": o.get("generado", "")} for o in older[fn]]
         elif fn in older:
@@ -91,7 +92,8 @@ def client_files(db: Session, c: models.Client, versions: bool = False) -> List[
     for n in sorted(retention._names(ws)):
         if IMG.search(n) and n not in seen:
             seen.add(n)
-            out.append({"name": n, "label": n, "kind": "foto", "url": f"/api/files/uploads/{n}", "at": "", "by": "", "source": "upload"})
+            out.append({"name": n, "label": n, "kind": "foto", "url": f"/api/files/uploads/{n}", "at": "", "by": "", "source": "upload",
+                        "group": "fotos", "client_id": c.id})
     out.sort(key=lambda d: (d["kind"] == "foto", d["at"] or ""), reverse=False)
     return out
 

@@ -19,10 +19,10 @@ from reportlab.pdfgen import canvas
 
 DEFAULT_TYPES = ["Acta de instalación", "Acta de conformidad", "Acta de retiro", "Acta de visita"]
 DEFAULT_TEMPLATE = "{tipo}_sot-{sot}_{cliente}"
-MODES = ("color", "gris", "documento", "bn")
+MODES = ("color_doc", "documento", "gris", "bn", "color", "original")
 TOKENS = ("tipo", "sot", "cid", "cliente", "proyecto", "fecha")
 _TOKEN = re.compile(r"\{(\w+)\}")
-MAX_PX = 2400
+MAX_PX = 3000
 
 
 def slug(text: str, keep_case: bool = True) -> str:
@@ -64,23 +64,44 @@ def clean_prefs(raw: Optional[dict]) -> dict:
     tpl = str(raw.get("template") or DEFAULT_TEMPLATE).strip()[:120]
     if not _TOKEN.search(tpl) or any(m not in TOKENS for m in _TOKEN.findall(tpl)):
         tpl = DEFAULT_TEMPLATE
-    mode = raw.get("mode") if raw.get("mode") in MODES else "documento"
+    mode = raw.get("mode") if raw.get("mode") in MODES else "color_doc"
     fmt = raw.get("formato") if raw.get("formato") in ("pdf", "imagen") else "pdf"
     return {"types": types or list(DEFAULT_TYPES), "template": tpl, "mode": mode, "formato": fmt}
 
 
-def _flat(img: Image.Image) -> Image.Image:
-    """Quita sombras y deja el fondo blanco (gris de documento)."""
-    from PIL import ImageChops
-    g = ImageOps.grayscale(img)
-    bg = g.filter(ImageFilter.GaussianBlur(max(8, g.width // 40)))
-    ink = ImageChops.subtract(bg, g).point(lambda v: min(255, v * 3))     # lo más oscuro que el fondo local es tinta
-    flat = ImageOps.autocontrast(ImageChops.invert(ink), cutoff=2)
-    return flat.point(lambda v: 255 if v > 215 else int(v * 0.85))
+def _background(chan: Image.Image) -> np.ndarray:
+    """Iluminación del papel (sin el texto): sirve para quitar arrugas, sombras y brillos."""
+    w, h = chan.size
+    k = max(1, max(w, h) // 200)
+    small = chan.resize((max(16, w // k), max(16, h // k)), Image.Resampling.BILINEAR)
+    small = small.filter(ImageFilter.MaxFilter(9)).filter(ImageFilter.GaussianBlur(4))   # el texto desaparece, queda la luz
+    return np.asarray(small.resize((w, h), Image.Resampling.BICUBIC), dtype=np.float32)
+
+
+def _levels(ratio: np.ndarray) -> np.ndarray:
+    """Papel -> blanco puro, tinta -> oscura: lo que la sombra oscurece un poco sigue siendo blanco."""
+    return np.clip((ratio - 0.42) / (0.90 - 0.42), 0.0, 1.0)
+
+
+def _flat(img: Image.Image, color: bool = False) -> Image.Image:
+    """Aplana la hoja como un escáner: sin arrugas ni sombras. color=True conserva sellos y firmas de color."""
+    if color:
+        chans = img.convert("RGB").split()
+        out = []
+        for ch in chans:
+            g = np.asarray(ch, dtype=np.float32)
+            out.append(_levels(g / np.maximum(_background(ch), 1.0)))
+        arr = np.stack(out, axis=-1)
+        # la tinta gris/negra queda neutra; el color fuerte (sello azul, firma) se mantiene
+        return Image.fromarray((arr * 255).astype("uint8"), "RGB")
+    g_img = ImageOps.grayscale(img)
+    g = np.asarray(g_img, dtype=np.float32)
+    return Image.fromarray((_levels(g / np.maximum(_background(g_img), 1.0)) * 255).astype("uint8"), "L")
 
 
 def filter_mode(img: Image.Image, mode: str) -> Image.Image:
-    """color = tal cual · gris · documento = fondo blanco y texto nítido · bn = blanco y negro puro (menos peso)."""
+    """color_doc = color mejorado (papel blanco, sin arrugas) · documento = grises aplanado · gris · bn = blanco y negro ·
+    color = tal cual · original = sin tocar."""
     if img.mode in ("RGBA", "LA", "P"):
         bg = Image.new("RGB", img.size, (255, 255, 255))
         rgba = img.convert("RGBA")
@@ -88,13 +109,15 @@ def filter_mode(img: Image.Image, mode: str) -> Image.Image:
         img = bg
     img = img.convert("RGB")
     img.thumbnail((MAX_PX, MAX_PX), Image.Resampling.LANCZOS)
-    if mode == "color":
+    if mode in ("color", "original"):
         return img
     if mode == "gris":
         return ImageOps.autocontrast(ImageOps.grayscale(img), cutoff=1)
-    flat = _flat(img).filter(ImageFilter.UnsharpMask(radius=1.2, percent=110, threshold=3))
+    if mode == "color_doc":
+        return _flat(img, True).filter(ImageFilter.UnsharpMask(radius=1.4, percent=90, threshold=2))
+    flat = _flat(img).filter(ImageFilter.UnsharpMask(radius=1.4, percent=120, threshold=2))
     if mode == "bn":
-        return flat.point(lambda v: 255 if v > 175 else 0)
+        return flat.point(lambda v: 255 if v > 170 else 0)
     return flat
 
 
@@ -256,7 +279,7 @@ def skew_angle(img: Image.Image) -> float:
     return float(fine)
 
 
-def process_page(img: Image.Image, mode: str = "documento", rot: int = 0, corners: Optional[Sequence[Sequence[float]]] = None,
+def process_page(img: Image.Image, mode: str = "color_doc", rot: int = 0, corners: Optional[Sequence[Sequence[float]]] = None,
                  auto: bool = True) -> Tuple[Image.Image, str]:
     """Foto de una hoja -> página limpia. Devuelve (imagen, cómo se recortó: 'manual' | 'auto' | 'enderezada' | 'ninguno')."""
     img = ImageOps.exif_transpose(img)
@@ -269,6 +292,8 @@ def process_page(img: Image.Image, mode: str = "documento", rot: int = 0, corner
     img.thumbnail((MAX_PX * 3 // 2, MAX_PX * 3 // 2), Image.Resampling.LANCZOS)
     if rot % 360:
         img = img.rotate(-(rot % 360), expand=True)
+    if mode == "original":              # «dejar original»: la foto tal cual, sin recorte ni filtro
+        return filter_mode(img, "original"), "original"
     how = "ninguno"
     c = corners if corners and len(corners) == 4 else (detect_corners(img) if auto else None)
     if c:
@@ -281,7 +306,7 @@ def process_page(img: Image.Image, mode: str = "documento", rot: int = 0, corner
     return filter_mode(img, mode), how
 
 
-def to_jpeg(img: Image.Image, quality: int = 88) -> bytes:
+def to_jpeg(img: Image.Image, quality: int = 92) -> bytes:
     buf = io.BytesIO()
     (img if img.mode in ("RGB", "L") else img.convert("RGB")).save(buf, "JPEG", quality=quality, optimize=False)
     return buf.getvalue()
