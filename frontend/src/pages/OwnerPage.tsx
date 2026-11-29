@@ -1,0 +1,234 @@
+import { useCallback, useEffect, useState } from "react";
+import { api } from "../api/client";
+import { apiErrorMessage } from "../api/client";
+import Spinner from "../components/Spinner";
+
+interface Tenant {
+  id: string; name: string; active: boolean; notes: string; license_until: string; days_left: number | null; problem: string;
+  features: string[] | null; retention_days: number; theme: { primary?: string; accent?: string }; users: number; clients: number;
+}
+interface Dash { contratas: number; activas: number; vencidas: number; por_vencer: number; usuarios: number; clientes: number; conectados_24h: number; actividad_24h: number; tenants: Tenant[] }
+interface Feat { key: string; label: string }
+interface TUser { id: string; username: string; role: string; full_name: string; active: boolean; clients: number; last_login: string; access_problem: string }
+interface Act { id: string; username: string; action: string; detail: string; at: string }
+
+const UNITS: [string, string][] = [["hours", "horas"], ["days", "días"], ["months", "meses"], ["years", "años"]];
+const fmt = (iso: string) => (iso ? new Date(iso).toLocaleString() : "Sin vencimiento");
+
+function Stat({ l, v, tone }: { l: string; v: number; tone?: string }) {
+  return <div className="card !py-3 text-center"><div className={`text-2xl font-bold ${tone || ""}`}>{v}</div><div className="text-xs text-slate-500">{l}</div></div>;
+}
+
+function License({ t, onDone }: { t: Tenant; onDone: () => void }) {
+  const [amount, setAmount] = useState("30");
+  const [unit, setUnit] = useState("days");
+  const [mode, setMode] = useState("extend");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const go = async () => {
+    setBusy(true); setErr("");
+    try { await api.post(`/owner/tenants/${t.id}/license`, { amount: Math.max(1, parseInt(amount) || 1), unit, mode }); onDone(); }
+    catch (e) { setErr(apiErrorMessage(e, "No se pudo cambiar la licencia.")); } finally { setBusy(false); }
+  };
+  const none = async () => { setBusy(true); try { await api.delete(`/owner/tenants/${t.id}/license`); onDone(); } finally { setBusy(false); } };
+  return (
+    <div className="flex flex-wrap items-center gap-2 text-xs">
+      <input className="input w-20" value={amount} onChange={(e) => setAmount(e.target.value.replace(/\D/g, ""))} />
+      <select className="input w-24" value={unit} onChange={(e) => setUnit(e.target.value)}>{UNITS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
+      <select className="input w-40" value={mode} onChange={(e) => setMode(e.target.value)}>
+        <option value="extend">Sumar al vencimiento</option><option value="from_now">Contar desde ahora</option>
+      </select>
+      <button className="btn-primary text-xs" disabled={busy} onClick={() => void go()}>{busy ? <span className="inline-flex items-center gap-1"><Spinner />Aplicando…</span> : "Aplicar licencia"}</button>
+      <button className="btn-secondary text-xs" disabled={busy} onClick={() => void none()}>Sin vencimiento</button>
+      {err && <span className="text-red-600">{err}</span>}
+    </div>
+  );
+}
+
+function TenantForm({ t, feats, onClose, onSaved }: { t: Tenant | null; feats: Feat[]; onClose: () => void; onSaved: () => void }) {
+  const [name, setName] = useState(t?.name || "");
+  const [active, setActive] = useState(t?.active ?? true);
+  const [all, setAll] = useState(t ? t.features === null : true);
+  const [sel, setSel] = useState<string[]>(t?.features || feats.map((f) => f.key));
+  const [ret, setRet] = useState(String(t?.retention_days ?? 0));
+  const [primary, setPrimary] = useState(t?.theme?.primary || "");
+  const [accent, setAccent] = useState(t?.theme?.accent || "");
+  const [notes, setNotes] = useState(t?.notes || "");
+  const [amount, setAmount] = useState("30");
+  const [unit, setUnit] = useState("days");
+  const [noLic, setNoLic] = useState(false);
+  const [au, setAu] = useState(""); const [ap, setAp] = useState(""); const [an, setAn] = useState("");
+  const [err, setErr] = useState(""); const [busy, setBusy] = useState(false);
+  const save = async () => {
+    setBusy(true); setErr("");
+    const theme: Record<string, string> = {};
+    if (primary) theme.primary = primary;
+    if (accent) theme.accent = accent;
+    const body: Record<string, unknown> = { name, active, features: all ? null : sel, retention_days: parseInt(ret) || 0, theme, notes };
+    if (!t) {
+      if (!noLic) body.license = { amount: Math.max(1, parseInt(amount) || 1), unit };
+      if (au) { body.admin_username = au; body.admin_password = ap; body.admin_name = an; }
+    }
+    try {
+      if (t) await api.put(`/owner/tenants/${t.id}`, body); else await api.post("/owner/tenants", body);
+      onSaved();
+    } catch (e) { setErr(apiErrorMessage(e, "No se pudo guardar.")); } finally { setBusy(false); }
+  };
+  return (
+    <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/40 p-4" onClick={onClose}>
+      <div className="card max-h-[90vh] w-full max-w-xl space-y-3 overflow-y-auto" onClick={(e) => e.stopPropagation()}>
+        <div className="text-base font-semibold">{t ? "Editar contrata" : "Nueva contrata"}</div>
+        <label className="block text-sm">Nombre<input className="input mt-1" value={name} onChange={(e) => setName(e.target.value)} /></label>
+        {!t && (
+          <div className="rounded border border-slate-200 p-2 text-sm dark:border-slate-700">
+            <div className="mb-1 font-medium">Licencia de uso</div>
+            <div className="flex flex-wrap items-center gap-2">
+              <input className="input w-20" disabled={noLic} value={amount} onChange={(e) => setAmount(e.target.value.replace(/\D/g, ""))} />
+              <select className="input w-28" disabled={noLic} value={unit} onChange={(e) => setUnit(e.target.value)}>{UNITS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
+              <label className="flex items-center gap-1.5"><input type="checkbox" checked={noLic} onChange={(e) => setNoLic(e.target.checked)} />Sin vencimiento</label>
+            </div>
+          </div>
+        )}
+        <div className="rounded border border-slate-200 p-2 text-sm dark:border-slate-700">
+          <label className="mb-1 flex items-center gap-1.5 font-medium"><input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} />Todas las funciones</label>
+          {!all && <div className="grid grid-cols-1 gap-1 sm:grid-cols-2">{feats.map((f) => (
+            <label key={f.key} className="flex items-center gap-1.5 text-xs"><input type="checkbox" checked={sel.includes(f.key)} onChange={(e) => setSel((p) => e.target.checked ? [...p, f.key] : p.filter((x) => x !== f.key))} />{f.label}</label>
+          ))}</div>}
+        </div>
+        <label className="block text-sm">Guardar datos por (días, 0 = siempre)
+          <input className="input mt-1 w-28" value={ret} onChange={(e) => setRet(e.target.value.replace(/\D/g, ""))} />
+        </label>
+        <div className="flex flex-wrap items-center gap-4 text-sm">
+          <label className="flex items-center gap-2">Color principal<input type="color" value={primary || "#1d5fd0"} onChange={(e) => setPrimary(e.target.value)} />
+            {primary && <button className="text-xs text-slate-500 underline" onClick={() => setPrimary("")}>quitar</button>}</label>
+          <label className="flex items-center gap-2">Color de acento<input type="color" value={accent || "#38d0f7"} onChange={(e) => setAccent(e.target.value)} />
+            {accent && <button className="text-xs text-slate-500 underline" onClick={() => setAccent("")}>quitar</button>}</label>
+        </div>
+        {!t && (
+          <div className="rounded border border-slate-200 p-2 text-sm dark:border-slate-700">
+            <div className="mb-1 font-medium">Primer superadministrador (opcional)</div>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+              <input className="input" placeholder="usuario" value={au} onChange={(e) => setAu(e.target.value)} />
+              <input className="input" type="password" placeholder="contraseña (8+)" value={ap} onChange={(e) => setAp(e.target.value)} />
+              <input className="input" placeholder="nombre" value={an} onChange={(e) => setAn(e.target.value)} />
+            </div>
+            <p className="mt-1 text-[11px] text-slate-500">Deberá cambiar la contraseña al entrar.</p>
+          </div>
+        )}
+        <label className="block text-sm">Notas<textarea className="input mt-1" rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} /></label>
+        {t && <label className="flex items-center gap-1.5 text-sm"><input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} />Contrata activa (al suspenderla se cierran las sesiones)</label>}
+        {err && <p className="text-sm text-red-600">{err}</p>}
+        <div className="flex justify-end gap-2">
+          <button className="btn-secondary" onClick={onClose}>Cancelar</button>
+          <button className="btn-primary" disabled={busy || name.trim().length < 2} onClick={() => void save()}>{busy ? <span className="inline-flex items-center gap-2"><Spinner />Guardando…</span> : "Guardar"}</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Detail({ t, onChanged }: { t: Tenant; onChanged: () => void }) {
+  const [users, setUsers] = useState<TUser[]>([]);
+  const [act, setAct] = useState<Act[]>([]);
+  const [nu, setNu] = useState({ username: "", password: "", role: "admin", full_name: "" });
+  const [msg, setMsg] = useState("");
+  const load = useCallback(async () => {
+    const [u, a] = await Promise.all([api.get<TUser[]>(`/owner/tenants/${t.id}/users`), api.get<Act[]>(`/owner/tenants/${t.id}/activity`, { params: { limit: 30 } })]);
+    setUsers(u.data); setAct(a.data);
+  }, [t.id]);
+  useEffect(() => { void load(); }, [load]);
+  const add = async () => {
+    setMsg("");
+    try { await api.post(`/owner/tenants/${t.id}/users`, nu); setNu({ username: "", password: "", role: "admin", full_name: "" }); await load(); onChanged(); }
+    catch (e) { setMsg(apiErrorMessage(e, "No se pudo crear el usuario.")); }
+  };
+  const reset = async (u: TUser) => {
+    const pw = window.prompt(`Nueva contraseña para ${u.username} (8+ caracteres; deberá cambiarla al entrar):`);
+    if (!pw) return;
+    try { await api.post(`/owner/tenants/${t.id}/users/${u.id}/password`, { password: pw }); setMsg("Contraseña restablecida."); }
+    catch (e) { setMsg(apiErrorMessage(e, "No se pudo restablecer.")); }
+  };
+  return (
+    <div className="space-y-3 border-t border-slate-200 pt-3 dark:border-slate-700">
+      <License t={t} onDone={onChanged} />
+      <div>
+        <div className="mb-1 text-sm font-semibold">Usuarios de esta contrata</div>
+        <table className="w-full text-xs">
+          <thead><tr className="text-left text-slate-500"><th>Usuario</th><th>Rol</th><th>Clientes</th><th>Último acceso</th><th /></tr></thead>
+          <tbody>{users.map((u) => (
+            <tr key={u.id} className="border-t border-slate-100 dark:border-slate-800">
+              <td>{u.username}{u.full_name ? ` · ${u.full_name}` : ""}</td><td>{u.role}</td><td>{u.clients}</td>
+              <td>{u.last_login ? new Date(u.last_login).toLocaleString() : "nunca"}</td>
+              <td className="text-right"><button className="text-brand-600 hover:underline" onClick={() => void reset(u)}>Restablecer clave</button></td>
+            </tr>))}</tbody>
+        </table>
+        <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
+          <input className="input w-32" placeholder="usuario" value={nu.username} onChange={(e) => setNu({ ...nu, username: e.target.value })} />
+          <input className="input w-32" type="password" placeholder="contraseña (8+)" value={nu.password} onChange={(e) => setNu({ ...nu, password: e.target.value })} />
+          <input className="input w-36" placeholder="nombre" value={nu.full_name} onChange={(e) => setNu({ ...nu, full_name: e.target.value })} />
+          <select className="input w-32" value={nu.role} onChange={(e) => setNu({ ...nu, role: e.target.value })}>
+            <option value="superadmin">Superadmin</option><option value="admin">Admin</option><option value="user">Usuario</option>
+          </select>
+          <button className="btn-secondary text-xs" onClick={() => void add()}>Crear usuario</button>
+          {msg && <span className="text-slate-600">{msg}</span>}
+        </div>
+      </div>
+      <div>
+        <div className="mb-1 text-sm font-semibold">Actividad reciente</div>
+        {!act.length && <p className="text-xs text-slate-400">Sin actividad.</p>}
+        <ul className="max-h-40 overflow-y-auto text-xs">{act.map((a) => <li key={a.id} className="border-t border-slate-100 py-0.5 dark:border-slate-800">{new Date(a.at).toLocaleString()} · {a.username} · {a.action} {a.detail}</li>)}</ul>
+      </div>
+    </div>
+  );
+}
+
+/** Panel del dueño de la aplicación: contratas, licencias, funciones, guardado de datos y colores. */
+export default function OwnerPage() {
+  const [d, setD] = useState<Dash | null>(null);
+  const [feats, setFeats] = useState<Feat[]>([]);
+  const [edit, setEdit] = useState<Tenant | "new" | null>(null);
+  const [open, setOpen] = useState<string | null>(null);
+  const [q, setQ] = useState("");
+  const [err, setErr] = useState("");
+  const load = useCallback(async () => {
+    try {
+      const [a, f] = await Promise.all([api.get<Dash>("/owner/dashboard"), api.get<Feat[]>("/owner/features")]);
+      setD(a.data); setFeats(f.data); setErr("");
+    } catch (e) { setErr(apiErrorMessage(e, "No se pudo cargar el panel.")); }
+  }, []);
+  useEffect(() => { void load(); const t = window.setInterval(() => void load(), 30000); return () => window.clearInterval(t); }, [load]);
+  if (!d) return <div className="card text-sm">{err || <span className="inline-flex items-center gap-2"><Spinner />Cargando…</span>}</div>;
+  const rows = d.tenants.filter((t) => t.name.toLowerCase().includes(q.trim().toLowerCase()));
+  return (
+    <div className="space-y-4">
+      <h2 className="page-title">Panel del dueño</h2>
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-8">
+        <Stat l="Contratas" v={d.contratas} /><Stat l="Activas" v={d.activas} tone="text-emerald-600" /><Stat l="Vencidas / suspendidas" v={d.vencidas} tone="text-red-600" />
+        <Stat l="Vencen en 7 días" v={d.por_vencer} tone="text-amber-600" /><Stat l="Usuarios" v={d.usuarios} /><Stat l="Clientes" v={d.clientes} />
+        <Stat l="Conectados 24 h" v={d.conectados_24h} /><Stat l="Acciones 24 h" v={d.actividad_24h} />
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <input className="input max-w-xs" placeholder="Buscar contrata…" value={q} onChange={(e) => setQ(e.target.value)} />
+        <button className="btn-primary" onClick={() => setEdit("new")}>Nueva contrata</button>
+        {err && <span className="text-sm text-red-600">{err}</span>}
+      </div>
+      {rows.map((t) => (
+        <div key={t.id} className="card space-y-2">
+          <div className="flex flex-wrap items-center gap-3">
+            <button className="text-left" onClick={() => setOpen(open === t.id ? null : t.id)}>
+              <span className="text-base font-semibold">{t.name}</span>
+              <span className={`ml-2 rounded px-1.5 py-0.5 text-[11px] ${t.problem ? "bg-red-100 text-red-700" : "bg-emerald-100 text-emerald-700"}`}>{t.problem ? (t.active ? "Vencida" : "Suspendida") : "Activa"}</span>
+            </button>
+            <span className="text-xs text-slate-500">Vence: {fmt(t.license_until)}{t.days_left != null ? ` (${t.days_left < 0 ? "vencida" : t.days_left < 1 ? "menos de 1 día" : `${Math.ceil(t.days_left)} d`})` : ""}</span>
+            <span className="text-xs text-slate-500">{t.users} usuarios · {t.clients} clientes · guarda {t.retention_days ? `${t.retention_days} d` : "siempre"} · {t.features === null ? "todas las funciones" : `${t.features.length} funciones`}</span>
+            <span className="ml-auto flex gap-2"><button className="btn-secondary text-xs" onClick={() => setEdit(t)}>Editar</button>
+              <button className="btn-secondary text-xs" onClick={() => setOpen(open === t.id ? null : t.id)}>{open === t.id ? "Cerrar" : "Abrir"}</button></span>
+          </div>
+          {open === t.id && <Detail t={t} onChanged={() => void load()} />}
+        </div>
+      ))}
+      {!rows.length && <p className="text-sm text-slate-500">No hay contratas que coincidan.</p>}
+      {edit && <TenantForm t={edit === "new" ? null : edit} feats={feats} onClose={() => setEdit(null)} onSaved={() => { setEdit(null); void load(); }} />}
+    </div>
+  );
+}

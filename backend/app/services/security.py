@@ -18,7 +18,8 @@ from app.config import DATABASE_URL
 COOKIE_NAME = "netops_session"
 SESSION_SECONDS = 14 * 24 * 3600
 
-ROLES = ("superadmin", "admin", "user")
+ROLES = ("superadmin", "admin", "user")      # los que puede crear una contrata
+OWNER = "owner"                              # dueño de la app (sin contrata)
 
 # Funciones que el administrador puede dar o quitar a cada usuario.
 FEATURES: dict[str, str] = {
@@ -103,10 +104,13 @@ def app_now() -> dt.datetime:
 
 
 def is_admin(user) -> bool:
-    return user.role in ("admin", "superadmin")
+    return user.role in ("admin", "superadmin", "owner")
 
 
 def has_feature(user, feature: str) -> bool:
+    allowed = getattr(user, "_tenant_features", None)      # la contrata limita las funciones, incluso a sus administradores
+    if allowed is not None and feature not in allowed and user.role != "owner":
+        return False
     if is_admin(user):
         return True
     perms = user.permissions or {}
@@ -121,6 +125,9 @@ def access_problem(user, now: dt.datetime | None = None) -> str | None:
     """Motivo por el que NO puede entrar ahora (None = puede). Los administradores no tienen límites."""
     if not user.active:
         return "Tu usuario está desactivado. Habla con el administrador."
+    block = getattr(user, "_tenant_block", None)
+    if block:
+        return block
     if is_admin(user):
         return None
     now = now or app_now()

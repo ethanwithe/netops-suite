@@ -32,6 +32,8 @@ def user_out(u: models.User) -> dict:
         "permissions": security.effective_permissions(u),
         "is_admin": security.is_admin(u),
         "valid_until": u.valid_until, "daily_start": u.daily_start, "daily_end": u.daily_end,
+        "tenant": getattr(u, "_tenant_info", None),
+        "is_owner": u.role == "owner",
     }
 
 
@@ -60,6 +62,8 @@ def login(payload: LoginIn, request: Request, response: Response, db: Session = 
         _fails[key].append(now)
         log_activity(db, user, "login_fallido", f"usuario: {username}")
         raise HTTPException(401, "Usuario o contraseña incorrectos.")
+    from app.services import tenancy
+    tenancy.attach(db, user)
     problem = security.access_problem(user)
     if problem:
         log_activity(db, user, "login_bloqueado", problem)

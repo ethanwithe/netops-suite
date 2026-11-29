@@ -71,8 +71,32 @@ def _validate(p: UserIn):
 
 
 def _may_manage(actor: models.User, target_role: str):
-    if actor.role != "superadmin" and target_role != "user":
+    if target_role == "owner":
+        raise HTTPException(403, "No se puede modificar al dueño de la aplicación.")
+    if actor.role not in ("superadmin", "owner") and target_role != "user":
         raise HTTPException(403, "Solo un superadmin puede crear o modificar administradores.")
+
+
+def _tenant_of(actor: models.User):
+    """Contrata del administrador (None = dueño de la app, que ve todas)."""
+    return None if actor.role == "owner" else actor.tenant_id
+
+
+def _scoped_users(db: Session, actor: models.User):
+    q = db.query(models.User)
+    tid = _tenant_of(actor)
+    if tid is not None:
+        q = q.filter(models.User.tenant_id == tid)
+    return q
+
+
+def _target(db: Session, actor: models.User, user_id: str) -> models.User | None:
+    """Usuario pedido, solo si es de la misma contrata (una contrata no ve ni toca a otra)."""
+    u = db.get(models.User, user_id)
+    tid = _tenant_of(actor)
+    if u and tid is not None and u.tenant_id != tid:
+        return None
+    return u
 
 
 def _clean_perms(perms: dict) -> dict:
@@ -85,8 +109,8 @@ def features(_: models.User = Depends(admin_user)):
 
 
 @router.get("/users")
-def list_users(_: models.User = Depends(admin_user), db: Session = Depends(get_db)):
-    rows = db.query(models.User).order_by(models.User.created_at).all()
+def list_users(actor: models.User = Depends(admin_user), db: Session = Depends(get_db)):
+    rows = _scoped_users(db, actor).filter(models.User.role != "owner").order_by(models.User.created_at).all()
     out = []
     for u in rows:
         d = _admin_row(u)
@@ -112,7 +136,7 @@ def create_user(p: UserIn, actor: models.User = Depends(admin_user), db: Session
         full_name=p.full_name.strip(), email=p.email.strip(), phone=p.phone.strip(), cargo=p.cargo.strip(),
         active=p.active, valid_from=p.valid_from, valid_until=p.valid_until,
         daily_start=p.daily_start, daily_end=p.daily_end, permissions=_clean_perms(p.permissions),
-        notes=p.notes, must_change_password=p.must_change_password,
+        notes=p.notes, must_change_password=p.must_change_password, tenant_id=actor.tenant_id,
     )
     db.add(u)
     db.commit()
@@ -122,7 +146,7 @@ def create_user(p: UserIn, actor: models.User = Depends(admin_user), db: Session
 
 @router.put("/users/{user_id}")
 def update_user(user_id: str, p: UserIn, actor: models.User = Depends(admin_user), db: Session = Depends(get_db)):
-    u = db.get(models.User, user_id)
+    u = _target(db, actor, user_id)
     if not u:
         raise HTTPException(404, "El usuario no existe.")
     _validate(p)
@@ -134,7 +158,7 @@ def update_user(user_id: str, p: UserIn, actor: models.User = Depends(admin_user
         if p.role != u.role:
             raise HTTPException(400, "No puedes cambiar tu propio rol.")
     if u.role == "superadmin" and p.role != "superadmin":
-        if db.query(models.User).filter(models.User.role == "superadmin", models.User.id != u.id, models.User.active == True).count() == 0:  # noqa: E712
+        if db.query(models.User).filter(models.User.role == "superadmin", models.User.tenant_id == u.tenant_id, models.User.id != u.id, models.User.active == True).count() == 0:  # noqa: E712
             raise HTTPException(400, "Debe quedar al menos un superadmin activo.")
     new_name = p.username.strip().lower()
     if new_name and new_name != u.username:
@@ -162,7 +186,7 @@ class ResetIn(BaseModel):
 
 @router.post("/users/{user_id}/password")
 def reset_password(user_id: str, p: ResetIn, actor: models.User = Depends(admin_user), db: Session = Depends(get_db)):
-    u = db.get(models.User, user_id)
+    u = _target(db, actor, user_id)
     if not u:
         raise HTTPException(404, "El usuario no existe.")
     _may_manage(actor, u.role)
@@ -176,7 +200,7 @@ def reset_password(user_id: str, p: ResetIn, actor: models.User = Depends(admin_
 
 @router.post("/users/{user_id}/logout")
 def force_logout(user_id: str, actor: models.User = Depends(admin_user), db: Session = Depends(get_db)):
-    u = db.get(models.User, user_id)
+    u = _target(db, actor, user_id)
     if not u:
         raise HTTPException(404, "El usuario no existe.")
     u.token_version = (u.token_version or 0) + 1
@@ -187,7 +211,7 @@ def force_logout(user_id: str, actor: models.User = Depends(admin_user), db: Ses
 
 @router.delete("/users/{user_id}")
 def delete_user(user_id: str, actor: models.User = Depends(admin_user), db: Session = Depends(get_db)):
-    u = db.get(models.User, user_id)
+    u = _target(db, actor, user_id)
     if not u:
         raise HTTPException(404, "El usuario no existe.")
     _may_manage(actor, u.role)
@@ -205,8 +229,10 @@ def delete_user(user_id: str, actor: models.User = Depends(admin_user), db: Sess
 # ------------------------------ actividad ------------------------------
 
 @router.get("/activity")
-def activity(user_id: str = "", action: str = "", limit: int = 200, _: models.User = Depends(admin_user), db: Session = Depends(get_db)):
+def activity(user_id: str = "", action: str = "", limit: int = 200, actor: models.User = Depends(admin_user), db: Session = Depends(get_db)):
     q = db.query(models.ActivityLog)
+    if _tenant_of(actor) is not None:
+        q = q.filter(models.ActivityLog.user_id.in_([x.id for x in _scoped_users(db, actor).all()]))
     if user_id:
         q = q.filter(models.ActivityLog.user_id == user_id)
     if action:
@@ -220,8 +246,21 @@ def activity(user_id: str = "", action: str = "", limit: int = 200, _: models.Us
 
 @router.get("/clients")
 def all_clients(user_id: str = "", month: str = "", year: int | None = None, q: str = "",
-                deleted: bool = False, _: models.User = Depends(admin_user), db: Session = Depends(get_db)):
-    return ca.list_clients_out(db, None, user_id=user_id, month=month, year=year, q=q, deleted=deleted)
+                deleted: bool = False, actor: models.User = Depends(admin_user), db: Session = Depends(get_db)):
+    rows = ca.list_clients_out(db, None, user_id=user_id, month=month, year=year, q=q, deleted=deleted)
+    if _tenant_of(actor) is not None:
+        mine = {x.id for x in _scoped_users(db, actor).all()}
+        rows = [r for r in rows if any(pt["id"] in mine for pt in r["participants"])]
+    return rows
+
+
+def _client_of(db: Session, actor: models.User, client_id: str):
+    c = db.get(models.Client, client_id)
+    if c and _tenant_of(actor) is not None:
+        mine = {x.id for x in _scoped_users(db, actor).all()}
+        if not (set(ca.participant_ids(db, c.id)) & mine):
+            return None
+    return c
 
 
 class AssocIn(BaseModel):
@@ -230,11 +269,11 @@ class AssocIn(BaseModel):
 
 @router.put("/clients/{client_id}/participants")
 def set_participants(client_id: str, p: AssocIn, actor: models.User = Depends(admin_user), db: Session = Depends(get_db)):
-    c = db.get(models.Client, client_id)
+    c = _client_of(db, actor, client_id)
     if not c:
         raise HTTPException(404, "El cliente no existe.")
     ids = list(dict.fromkeys(p.user_ids))
-    found = {u.id for u in db.query(models.User).filter(models.User.id.in_(ids)).all()}
+    found = {u.id for u in _scoped_users(db, actor).filter(models.User.id.in_(ids)).all()}
     if len(found) != len(ids):
         raise HTTPException(400, "Algún usuario no existe.")
     db.query(models.ClientShare).filter(models.ClientShare.client_id == c.id).delete()
@@ -256,7 +295,7 @@ class MergeIn(BaseModel):
 def merge_client(client_id: str, p: MergeIn, actor: models.User = Depends(admin_user), db: Session = Depends(get_db)):
     """Une dos clientes con la misma SOT (la hicieron varios por separado): todo queda en `into`,
     con la unión de participantes, datos, reportes y ventanas guardadas. El otro desaparece."""
-    src, dst = db.get(models.Client, client_id), db.get(models.Client, p.into)
+    src, dst = _client_of(db, actor, client_id), _client_of(db, actor, p.into)
     if not src or not dst or src.id == dst.id:
         raise HTTPException(404, "Clientes no válidos para unir.")
     if src.sot != dst.sot:
@@ -295,7 +334,7 @@ def merge_client(client_id: str, p: MergeIn, actor: models.User = Depends(admin_
 
 @router.put("/clients/{client_id}/restore")
 def restore_client(client_id: str, actor: models.User = Depends(admin_user), db: Session = Depends(get_db)):
-    c = db.get(models.Client, client_id)
+    c = _client_of(db, actor, client_id)
     if not c:
         raise HTTPException(404, "El cliente no existe.")
     c.deleted_at, c.deleted_by = None, None
@@ -306,7 +345,7 @@ def restore_client(client_id: str, actor: models.User = Depends(admin_user), db:
 
 @router.delete("/clients/{client_id}/purge")
 def purge_client(client_id: str, actor: models.User = Depends(admin_user), db: Session = Depends(get_db)):
-    c = db.get(models.Client, client_id)
+    c = _client_of(db, actor, client_id)
     if not c:
         raise HTTPException(404, "El cliente no existe.")
     sot = c.sot

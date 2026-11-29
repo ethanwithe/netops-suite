@@ -134,6 +134,9 @@ def dashboard(db: Session, viewer: models.User, scope: str, year: int) -> dict:
     allscope = scope == "all" and security.is_admin(viewer)
     if not allscope:
         rows = [r for r in rows if viewer.id in shares.get(r.id, [])]
+    elif viewer.role != "owner" and viewer.tenant_id:
+        mine = {u.id for u in db.query(models.User).filter(models.User.tenant_id == viewer.tenant_id).all()}
+        rows = [r for r in rows if set(shares.get(r.id, [])) & mine]
     rows = [r for r in rows if (r.fecha or "").startswith(f"{year:04d}-")]
 
     months = [{"month": f"{year:04d}-{m:02d}", "clients": 0, "points": 0.0} for m in range(1, 13)]

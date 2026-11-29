@@ -18,6 +18,7 @@ from app.routers import sync as sync_router
 from app.routers import gen as gen_router
 from app.routers import local_tools as local_router
 from app.routers import trafficgen as trafficgen_router
+from app.routers import owner as owner_router
 from app.routers import cloud as cloud_router
 from app.routers import designs as designs_router
 from app.routers import auth as auth_router, admin as admin_router, exports as exports_router, diagrams as diagrams_router, agenda as agenda_router, system as system_router, diagram_options as diagram_options_router
@@ -89,6 +90,7 @@ app.include_router(sync_router.router)
 app.include_router(gen_router.router)
 app.include_router(local_router.router)
 app.include_router(trafficgen_router.router)
+app.include_router(owner_router.router)
 app.include_router(cloud_router.router)
 app.include_router(designs_router.router)
 app.include_router(mascot.router)
@@ -139,6 +141,10 @@ def _ensure_columns() -> None:
                 conn.execute(text("ALTER TABLE clients ADD COLUMN deleted_at TIMESTAMP"))
             if "deleted_by" not in cols:
                 conn.execute(text("ALTER TABLE clients ADD COLUMN deleted_by VARCHAR"))
+    if "users" in insp.get_table_names() and "tenant_id" not in {c["name"] for c in insp.get_columns("users")}:
+        with engine.begin() as conn:
+            conn.execute(text("ALTER TABLE users ADD COLUMN tenant_id VARCHAR"))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_users_tenant_id ON users (tenant_id)"))
     # Versión por registro (sincronización offline). Las filas existentes empiezan en 1.
     for tbl in ("clients", "user_workspaces", "checklist_user_copies"):
         if tbl in insp.get_table_names():
@@ -157,6 +163,22 @@ def _ensure_users_and_migrate(db) -> None:
         )
         db.add(root)
         db.commit()
+    # Contratas: todo lo que ya existía pasa a la contrata original; el dueño de la app (sin contrata) se crea una vez
+    from app.services import tenancy
+    base = tenancy.default_tenant(db)
+    for u in db.query(models.User).filter(models.User.tenant_id.is_(None), models.User.role != "owner").all():
+        u.tenant_id = base.id
+    db.commit()
+    if not db.query(models.User).filter(models.User.role == "owner").first():
+        import secrets
+        name = os.getenv("OWNER_USER", "franklin").strip().lower() or "franklin"
+        pw = os.getenv("OWNER_PASSWORD", "") or secrets.token_urlsafe(9)
+        if not db.query(models.User).filter(models.User.username == name).first():
+            db.add(models.User(username=name, password_hash=security.hash_password(pw), role="owner",
+                               full_name="Dueño de la aplicación", must_change_password=True))
+            db.commit()
+            # Clave temporal: se muestra una sola vez en el registro del servidor y obliga a cambiarla al entrar
+            print(f"[netops] Cuenta dueño creada: usuario '{name}'" + ("" if os.getenv("OWNER_PASSWORD") else f", clave temporal: {pw}"), flush=True)
     # Clientes anteriores a los usuarios -> son del superadmin
     for c in db.query(models.Client).filter(models.Client.owner_id.is_(None)).all():
         c.owner_id = root.id

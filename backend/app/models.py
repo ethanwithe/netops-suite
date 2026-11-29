@@ -255,6 +255,22 @@ class ClientWorkspace(Base):
     updated_at = Column(DateTime, default=dt.datetime.utcnow)
 
 
+class Tenant(Base):
+    """Contrata: cliente del dueño de la app, con licencia de uso, funciones permitidas y usuarios propios."""
+    __tablename__ = "tenants"
+
+    id = Column(String, primary_key=True, default=gen_uuid)
+    name = Column(String, nullable=False, unique=True)
+    active = Column(Boolean, nullable=False, default=True)
+    license_start = Column(DateTime, default=dt.datetime.utcnow)
+    license_until = Column(DateTime, nullable=True)                      # vacío = sin vencimiento
+    features = Column(JSON, nullable=True)                               # None = todas; lista de claves permitidas
+    retention_days = Column(Integer, nullable=False, default=0)          # 0 = no se borra nada
+    theme = Column(JSON, nullable=False, default=dict)                   # {primary, accent, header}
+    notes = Column(Text, nullable=False, default="")
+    created_at = Column(DateTime, default=dt.datetime.utcnow)
+
+
 class User(Base):
     """Cuenta de acceso. No hay registro público: solo el administrador las crea."""
     __tablename__ = "users"
@@ -262,7 +278,8 @@ class User(Base):
     id = Column(String, primary_key=True, default=gen_uuid)
     username = Column(String, unique=True, nullable=False, index=True)   # siempre en minúsculas
     password_hash = Column(String, nullable=False)
-    role = Column(String, nullable=False, default="user")                # superadmin | admin | user
+    role = Column(String, nullable=False, default="user")                # owner | superadmin | admin | user
+    tenant_id = Column(String, nullable=True, index=True)                # contrata (vacío solo para el dueño)
     full_name = Column(String, nullable=False, default="")               # nombre completo (para asociar SOT)
     email = Column(String, nullable=False, default="")
     phone = Column(String, nullable=False, default="")

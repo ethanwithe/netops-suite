@@ -13,6 +13,7 @@ const PlantillasPage = lazy(() => import("./pages/PlantillasPage"));
 const ChecklistTypePage = lazy(() => import("./pages/ChecklistTypePage"));
 const ChecklistHome = lazy(() => import("./pages/ChecklistHome"));
 const ClientsPage = lazy(() => import("./pages/ClientsPage"));
+const OwnerPage = lazy(() => import("./pages/OwnerPage"));
 const SaturadorPage = lazy(() => import("./pages/SaturadorPage"));
 const FotograficoPage = lazy(() => import("./pages/FotograficoPage"));
 const CustomFotograficoPage = lazy(() => import("./pages/CustomFotograficoPage"));
@@ -79,6 +80,7 @@ export default function App() {
         <Route path="/fotografico/fibra" element={<Need feature="fotografico"><FotograficoPage key="fibra" tipo="fibra" /></Need>} />
         <Route path="/fotografico/v/:id" element={<Need feature="fotografico"><CustomFotograficoPage /></Need>} />
         <Route path="/fotografico/poder-judicial" element={<Need feature="poder_judicial"><PoderJudicialPage /></Need>} />
+        <Route path="/owner" element={me.role === "owner" ? <OwnerPage /> : <div className="card text-sm text-slate-600">Solo el dueño de la aplicación puede ver esta pantalla.</div>} />
         <Route path="/admin/usuarios" element={<Need admin><AdminUsersPage /></Need>} />
         <Route path="/admin/clientes" element={<Need admin><ClientsPage all /></Need>} />
         <Route path="/admin/actividad" element={<Need admin><ActivityPage /></Need>} />

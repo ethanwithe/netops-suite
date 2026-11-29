@@ -43,6 +43,7 @@ const TITLES: Record<string, string> = {
   "/panel": "Panel",
   "/perfil": "Mi perfil",
   "/agenda": "Agenda",
+  "/owner": "Panel del dueño",
   "/admin/usuarios": "Usuarios",
   "/admin/clientes": "Clientes de todos",
   "/admin/actividad": "Actividad",
@@ -219,6 +220,9 @@ export default function Layout() {
           <NavLink to="/perfil" className={({ isActive }) => link(isActive)}>
             <span><span className="block">Mi perfil</span><span className="block text-[11px] font-normal opacity-60">Datos, foto y contraseña</span></span>
           </NavLink>
+          {me?.role === "owner" && (
+            <NavLink to="/owner" className={({ isActive }) => link(isActive)}><span><span className="block">Panel del dueño</span><span className="block text-[11px] font-normal opacity-60">Contratas y licencias</span></span></NavLink>
+          )}
           {me?.is_admin && (
             <>
               <div className="side-group">Administración</div>
@@ -310,6 +314,11 @@ export default function Layout() {
           </div>
         )}
         <AnnouncementBar />
+        {me?.tenant && me.tenant.days_left != null && me.tenant.days_left <= 7 && me.tenant.days_left >= 0 && (
+          <div className="mx-4 mt-2 rounded border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs text-amber-800">
+            La licencia de {me.tenant.name} vence en {me.tenant.days_left < 1 ? "menos de 1 día" : `${Math.ceil(me.tenant.days_left)} día(s)`}. {me.role === "superadmin" ? "Solicita su renovación al dueño de la aplicación." : "Avisa a tu superadministrador."}
+          </div>
+        )}
         <main ref={mainRef} className="flex-1 overflow-y-auto overflow-x-hidden">
           <div key={pathname} className="view-enter page-pad w-full max-lg:pb-28">
             <Suspense fallback={<div className="flex justify-center py-16"><Spinner className="h-7 w-7 text-brand-600" /></div>}><Outlet /></Suspense>
