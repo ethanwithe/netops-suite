@@ -127,3 +127,12 @@ def mirror_tenant(db: Session, info: dict | None, user: models.User) -> None:
     t.active = True
     user.tenant_id = t.id
     db.commit()
+
+
+def brand_for(db: Session, user) -> dict:
+    """Marca de la contrata para los documentos: color y texto de cabecera, texto de pie."""
+    if not getattr(user, "tenant_id", None) or user.role == "owner":
+        return {}
+    t = db.get(models.Tenant, user.tenant_id)
+    th = (t.theme or {}) if t else {}
+    return {k: th[k] for k in ("header_color", "header_text", "footer_text") if th.get(k)}

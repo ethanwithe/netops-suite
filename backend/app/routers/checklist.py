@@ -11,7 +11,7 @@ from app.database import get_db
 from app.config import OUTPUTS_DIR, UPLOADS_DIR
 from app.services import filestore
 from app import models, schemas
-from app.services import cache
+from app.services import cache, tenancy
 from app.services.logo_store import resolve_logo
 from app.services.naming import build_checklist_filename
 from app.services.pdf_checklist import build_checklist_pdf
@@ -316,20 +316,22 @@ def _publish(out_name: str, build, warnings: list, pages=None):
 
 @router.post("/report-pdf")
 def generate_checklist_report_pdf(
-    payload: schemas.ChecklistReportRequest, db: Session = Depends(get_db)
+    payload: schemas.ChecklistReportRequest, db: Session = Depends(get_db), user: models.User = Depends(current_user)
 ):
     meta, sections, warnings = _prepare_report(payload, db)
+    meta["brand"] = tenancy.brand_for(db, user)
     out_name = build_checklist_filename(payload.sot, payload.cliente)
     return _publish(out_name, lambda path: build_checklist_pdf(meta, sections, path), warnings)
 
 
 @router.post("/report-docx")
 def generate_checklist_report_docx(
-    payload: schemas.ChecklistReportRequest, db: Session = Depends(get_db)
+    payload: schemas.ChecklistReportRequest, db: Session = Depends(get_db), user: models.User = Depends(current_user)
 ):
     """El mismo CheckList en Word (.docx), editable."""
     from app.services.docx_checklist import build_checklist_docx
     meta, sections, warnings = _prepare_report(payload, db)
+    meta["brand"] = tenancy.brand_for(db, user)
     out_name = build_checklist_filename(payload.sot, payload.cliente)[:-4] + ".docx"
     try:
         return _publish(out_name, lambda path: build_checklist_docx(meta, sections, path), warnings)

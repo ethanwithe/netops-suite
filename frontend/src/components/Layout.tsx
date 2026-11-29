@@ -237,6 +237,9 @@ export default function Layout() {
           {me?.role !== "owner" && me?.tenant && (
             <NavLink to="/contrata" className={({ isActive }) => link(isActive)}><span><span className="block">Mi contrata</span><span className="block text-[11px] font-normal opacity-60">Licencia y guardado de datos</span></span></NavLink>
           )}
+          {(me?.tenant?.theme?.menu || []).map((m) => (
+            <a key={m.url} href={m.url} target="_blank" rel="noreferrer noopener" className={link(false)}><span className="block">{m.label} ↗</span></a>
+          ))}
           {me?.role === "owner" && (
             <NavLink to="/owner" className={({ isActive }) => link(isActive)}><span><span className="block">Panel del dueño</span><span className="block text-[11px] font-normal opacity-60">Contratas y licencias</span></span></NavLink>
           )}

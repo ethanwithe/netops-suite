@@ -368,13 +368,21 @@ def _draw_header(c, meta):
     _draw_logo(c, meta.get("logo_izq"), "left", top, logo_max_w)
     _draw_logo(c, meta.get("logo_der"), "right", top, logo_max_w)
 
-    c.setFillColorRGB(0, 0, 0)
+    brand = meta.get("brand") or {}
+    if brand.get("header_color"):
+        c.setFillColor(HexColor(brand["header_color"]))
+    else:
+        c.setFillColorRGB(0, 0, 0)
     c.setFont(TITLE_FONT, size)
     c.drawCentredString(
         PAGE_W / 2,
         top - MARGIN - LOGO_H / 2,
         titulo,
     )
+    if brand.get("header_text"):     # línea propia de la contrata bajo el título
+        c.setFillColorRGB(0.3, 0.3, 0.3)
+        c.setFont("Helvetica", 8.5)
+        c.drawCentredString(PAGE_W / 2, top - MARGIN - LOGO_H / 2 - size - 2, str(brand["header_text"])[:90])
 
 
 # ============================================================
@@ -459,9 +467,11 @@ def _draw_info_table(c, meta, y_top):
 # FOOTER
 # ============================================================
 
-def _draw_footer(c, page_num, total_pages):
+def _draw_footer(c, page_num, total_pages, brand=None):
     c.setFont("Helvetica", 8)
     c.setFillColorRGB(0.4, 0.4, 0.4)
+    if brand and brand.get("footer_text"):
+        c.drawString(MARGIN, 0.7 * cm, str(brand["footer_text"])[:110])
 
     c.drawRightString(
         PAGE_W - MARGIN,
@@ -589,7 +599,7 @@ def build_photo_report_pdf(meta, items, out_path, progress_cb=None):
         # Sin ítems: una página con la cabecera y la tabla de datos.
         _draw_header(c, {**meta, "titulo": meta.get("titulo", "REPORTE FOTOGRAFICO")})
         _draw_info_table(c, meta, PAGE_H - HEADER_H)
-        _draw_footer(c, 1, 1)
+        _draw_footer(c, 1, 1, meta.get("brand"))
         c.showPage()
 
     for lado, label, group_items in groups:
@@ -643,7 +653,7 @@ def build_photo_report_pdf(meta, items, out_path, progress_cb=None):
                         photo_h,
                     )
 
-            _draw_footer(c, current_page, total_pages)
+            _draw_footer(c, current_page, total_pages, meta.get("brand"))
             c.showPage()
 
     c.save()

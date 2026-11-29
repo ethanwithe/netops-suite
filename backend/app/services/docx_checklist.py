@@ -137,13 +137,22 @@ def build_checklist_docx(meta: dict, sections: List[tuple], out_path: str) -> st
     left.width, right.width = Cm(content_w - 5.0), Cm(5.0)
     p = left.paragraphs[0]
     _tight(p)
-    _run(p, meta.get("titulo") or "CheckList de Claro", 13, bold=True, color=TITLE)
+    brand = meta.get("brand") or {}
+    hc = TITLE
+    if brand.get("header_color"):
+        h = brand["header_color"].lstrip("#")
+        hc = RGBColor(int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16))
+    _run(p, meta.get("titulo") or "CheckList de Claro", 13, bold=True, color=hc)
     p2 = left.add_paragraph()
     _tight(p2, 3)
     _run(p2, meta.get("servicio_label", ""), 9, color=RGBColor(0x26, 0x26, 0x26))
     p3 = left.add_paragraph()
     _tight(p3, 2)
     _run(p3, f"SOT: {meta.get('sot', '')}   CID: {meta.get('cid', '')}", 9, color=RGBColor(0x26, 0x26, 0x26))
+    if brand.get("header_text"):
+        p4 = left.add_paragraph()
+        _tight(p4, 2)
+        _run(p4, str(brand["header_text"])[:100], 8, color=RGBColor(0x26, 0x26, 0x26))
     rp = right.paragraphs[0]
     rp.alignment = WD_ALIGN_PARAGRAPH.RIGHT
     _tight(rp)
@@ -171,7 +180,8 @@ def build_checklist_docx(meta: dict, sections: List[tuple], out_path: str) -> st
     fp.alignment = WD_ALIGN_PARAGRAPH.RIGHT
     _tight(fp)
     _border_bottom(fp, size=4)
-    r = _run(fp, f"{meta.get('fecha', '')}     Página ", 9.5, color=TITLE)
+    ftxt = f"{brand['footer_text']}     ·     " if brand.get("footer_text") else ""
+    r = _run(fp, f"{ftxt}{meta.get('fecha', '')}     Página ", 9.5, color=TITLE)
     pg = _run(fp, "", 9.5, bold=True, color=TITLE)
     _field(pg, "PAGE")
 

@@ -272,3 +272,44 @@ def test_escaner_recorta_y_endereza(client):
                                             "params": json.dumps([{"corners": r["corners"], "modo": "gris", "rot": 0}])},
                     files=[("files", ("a.jpg", buf.getvalue(), "image/jpeg"))])
     assert s.status_code == 200 and s.json()["crops"] == ["manual"]
+
+
+def test_personalizacion_por_contrata(client):
+    import io
+    import json
+    from PIL import Image
+    o = _owner(client)
+    sa = "p" + uuid.uuid4().hex[:6]
+    r = o.post("/api/owner/tenants", json={
+        "name": "Marca " + uuid.uuid4().hex[:6], "admin_username": sa, "admin_password": "clave-larga-1",
+        "theme": {"header_color": "#aa0000", "header_text": "Mi Contrata SAC", "footer_text": "Confidencial", "drive_folder": "{proyecto} - {sot} - {cliente}"},
+        "menu": [{"label": "Portal", "url": "https://example.com/x"}]})
+    assert r.status_code == 200, r.text
+    t = r.json()
+    assert t["theme"]["header_text"] == "Mi Contrata SAC" and t["theme"]["menu"] == [{"label": "Portal", "url": "https://example.com/x"}]
+    bad = o.post("/api/owner/tenants", json={"name": "Mala " + uuid.uuid4().hex[:6], "menu": [{"label": "x", "url": "javascript:alert(1)"}]})
+    assert bad.status_code == 400
+    assert o.post("/api/owner/tenants", json={"name": "Mala2 " + uuid.uuid4().hex[:6], "theme": {"header_color": "rojo"}}).status_code == 400
+
+    c, lr = _login(sa, "clave-larga-1")
+    c.headers.update({"Authorization": "Bearer " + lr.json()["token"]})
+    me = c.get("/api/auth/me").json()
+    assert me["tenant"]["theme"]["menu"][0]["label"] == "Portal"
+    # el PDF del CheckList lleva la marca de la contrata
+    from app.services.pdf_checklist import build_checklist_pdf
+    import tempfile, os
+    out = os.path.join(tempfile.mkdtemp(), "m.pdf")
+    build_checklist_pdf({"titulo": "T", "servicio_label": "S", "sot": "1", "cid": "2", "fecha": "hoy", "equipo": "R1",
+                         "brand": {"header_color": "#aa0000", "header_text": "Mi Contrata SAC", "footer_text": "Confidencial"}}, [("Sec", [{"nombre": "x", "modo": "texto", "texto": "ok"}])], out)
+    from pypdf import PdfReader
+    txt = PdfReader(out).pages[0].extract_text()
+    assert "Mi Contrata SAC" in txt and "Confidencial" in txt
+    # carpetas del drive con la plantilla de la contrata
+    buf = io.BytesIO(); Image.new("RGB", (200, 300), (250, 250, 250)).save(buf, "JPEG")
+    s = c.post("/api/scan/save", data={"tipo": "Acta de visita", "sot": "123456", "cliente": "Ana Lopez", "proyecto": "PRY9"}, files=[("files", ("a.jpg", buf.getvalue(), "image/jpeg"))])
+    assert s.status_code == 200, s.text
+    y = str(dt.date.today().year)
+    users = c.get(f"/api/drive/list", params={"path": f"y:{y}"}).json()
+    months = c.get("/api/drive/list", params={"path": users["folders"][0]["path"]}).json()
+    cls = c.get("/api/drive/list", params={"path": months["folders"][0]["path"]}).json()
+    assert [f["name"] for f in cls["folders"]] == ["PRY9 - 123456 - ANA LOPEZ"]
