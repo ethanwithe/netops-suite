@@ -5,10 +5,12 @@ es opcional) y guarda el escaneo como PDF o imágenes en la carpeta del cliente.
 """
 import datetime as dt
 import io
+import json
 from typing import List
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import Response
 from PIL import Image
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
@@ -55,6 +57,50 @@ def put_prefs(p: PrefsIn, user: models.User = Depends(current_user), db: Session
     return val
 
 
+def _corners(raw):
+    """Esquinas válidas (4 puntos en 0..1) o None."""
+    try:
+        c = [[float(x), float(y)] for x, y in raw]
+    except (TypeError, ValueError):
+        return None
+    return c if len(c) == 4 and all(0 <= v <= 1 for p in c for v in p) else None
+
+
+async def _open(f: UploadFile) -> Image.Image:
+    data = await f.read()
+    if len(data) > MAX_FILE:
+        raise HTTPException(413, "La imagen pesa demasiado (máximo 20 MB).")
+    try:
+        im = Image.open(io.BytesIO(data))
+        im.load()
+        return im
+    except Exception:  # noqa: BLE001
+        raise HTTPException(400, "No es una imagen válida.")
+
+
+@router.post("/detect")
+async def detect(file: UploadFile = File(...), _: models.User = Depends(current_user)):
+    """Esquinas de la hoja en la foto (0..1: arriba-izq, arriba-der, abajo-der, abajo-izq). La página las deja ajustar a mano."""
+    im = await _open(file)
+    c = scan_docs.detect_corners(im)
+    return {"found": bool(c), "corners": c}
+
+
+@router.post("/preview")
+async def preview(file: UploadFile = File(...), corners: str = Form(""), modo: str = Form("documento"), rot: int = Form(0),
+                  recortar: bool = Form(True), _: models.User = Depends(current_user)):
+    """Cómo quedará la hoja (JPEG pequeño) con esas esquinas y ese filtro."""
+    im = await _open(file)
+    try:
+        c = _corners(json.loads(corners)) if corners else None
+    except ValueError:
+        c = None
+    mode = modo if modo in scan_docs.MODES else "documento"
+    out, how = scan_docs.process_page(im, mode, rot, c, auto=recortar)
+    out.thumbnail((1000, 1000))
+    return Response(scan_docs.to_jpeg(out, 80), media_type="image/jpeg", headers={"X-Crop": how, "Cache-Control": "no-store"})
+
+
 @router.get("/preview-name")
 def preview_name(tipo: str = "", sot: str = "", cid: str = "", cliente: str = "", proyecto: str = "", template: str = "",
                  user: models.User = Depends(current_user), db: Session = Depends(get_db)):
@@ -85,7 +131,7 @@ def _client_for(db: Session, user: models.User, request: Request, sot: str, clie
 
 @router.post("/save")
 async def save_scan(request: Request, tipo: str = Form(...), sot: str = Form(""), cliente: str = Form(""), cid: str = Form(""),
-                    proyecto: str = Form(""), formato: str = Form(""), modo: str = Form(""),
+                    proyecto: str = Form(""), formato: str = Form(""), modo: str = Form(""), params: str = Form(""),
                     files: List[UploadFile] = File(...), user: models.User = Depends(current_user), db: Session = Depends(get_db)):
     if not tipo.strip():
         raise HTTPException(400, "Elige el tipo de documento.")
@@ -96,15 +142,26 @@ async def save_scan(request: Request, tipo: str = Form(...), sot: str = Form("")
     fmt = formato if formato in ("pdf", "imagen") else prefs["formato"]
     mode = modo if modo in scan_docs.MODES else prefs["mode"]
 
-    pages = []
-    for f in files:
+    try:
+        per = json.loads(params) if params else []
+    except ValueError:
+        per = []
+    pages, hows = [], []
+    for i, f in enumerate(files):
         data = await f.read()
         if len(data) > MAX_FILE:
             raise HTTPException(413, "Una hoja pesa demasiado (máximo 20 MB).")
+        pp = per[i] if i < len(per) and isinstance(per[i], dict) else {}
+        pmode = pp.get("modo") if pp.get("modo") in scan_docs.MODES else mode
         try:
             with Image.open(io.BytesIO(data)) as im:
                 im.load()
-                pages.append(scan_docs.enhance(im, mode))
+                out, how = scan_docs.process_page(im, pmode, int(pp.get("rot") or 0), _corners(pp.get("corners") or []),
+                                                  auto=pp.get("recortar", True) is not False)
+                pages.append(out)
+                hows.append(how)
+        except HTTPException:
+            raise
         except Exception:  # noqa: BLE001
             raise HTTPException(400, f"«{f.filename}» no es una imagen válida.")
 
@@ -141,4 +198,4 @@ async def save_scan(request: Request, tipo: str = Form(...), sot: str = Form("")
     log_activity(db, user, "documento_escaneado", f"{tipo} · SOT {norm_sot(sot) or '-'} · {len(pages)} hoja(s)", row.id)
     db.commit()
     db.refresh(row)
-    return {"files": saved, "client": ca.client_out(db, row, user.id), "pages": len(pages)}
+    return {"files": saved, "client": ca.client_out(db, row, user.id), "pages": len(pages), "crops": hows}

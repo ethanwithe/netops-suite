@@ -236,3 +236,39 @@ def test_archivos_carpetas_zip_y_datos(client):
     assert found["total_clients"] >= 1
     nothing = client.get("/api/drive/list", params={"q": "zzzz-no-existe"}).json()
     assert nothing["folders"] == []
+
+
+def test_escaner_recorta_y_endereza(client):
+    import io
+    import json
+    from PIL import Image, ImageDraw
+    from app.services import scan_docs as SD
+    W, H = 1200, 900
+    im = Image.new("RGB", (W, H), (70, 55, 45))
+    d = ImageDraw.Draw(im)
+    quad = [(260, 120), (930, 170), (900, 800), (210, 740)]
+    d.polygon(quad, fill=(235, 235, 228))
+    for i in range(25):
+        d.line([(300, 170 + i * 24), (850, 200 + i * 24)], fill=(30, 30, 30), width=3)
+    c = SD.detect_corners(im)
+    assert c and max(abs(a[0] - x / W) + abs(a[1] - y / H) for a, (x, y) in zip(c, quad)) < 0.06
+    out, how = SD.process_page(im, "documento")
+    assert how == "auto" and out.width < W * 0.7 and out.getpixel((5, 5)) == 255      # recortada, fondo blanco
+    # sin hoja visible (texto inclinado sobre blanco): solo se endereza
+    t = Image.new("RGB", (800, 1000), (255, 255, 255))
+    td = ImageDraw.Draw(t)
+    for i in range(30):
+        td.line([(60, 100 + i * 28), (740, 100 + i * 28)], fill=(0, 0, 0), width=4)
+    t = t.rotate(5, fillcolor=(255, 255, 255))
+    assert abs(abs(SD.skew_angle(t)) - 5) <= 1 and SD.process_page(t)[1] == "enderezada"
+    # esquinas manuales cruzadas se ordenan solas
+    assert SD.order_corners([[1, 1], [0, 0], [0, 1], [1, 0]]) == [[0, 0], [1, 0], [1, 1], [0, 1]]
+    buf = io.BytesIO(); im.save(buf, "JPEG")
+    r = client.post("/api/scan/detect", files={"file": ("a.jpg", buf.getvalue(), "image/jpeg")}).json()
+    assert r["found"] and len(r["corners"]) == 4
+    pv = client.post("/api/scan/preview", data={"corners": json.dumps(r["corners"]), "modo": "bn"}, files={"file": ("a.jpg", buf.getvalue(), "image/jpeg")})
+    assert pv.status_code == 200 and pv.headers["x-crop"] == "manual" and pv.content[:2] == b"\xff\xd8"
+    s = client.post("/api/scan/save", data={"tipo": "Acta de visita", "cliente": "Cliente Recorte",
+                                            "params": json.dumps([{"corners": r["corners"], "modo": "gris", "rot": 0}])},
+                    files=[("files", ("a.jpg", buf.getvalue(), "image/jpeg"))])
+    assert s.status_code == 200 and s.json()["crops"] == ["manual"]
