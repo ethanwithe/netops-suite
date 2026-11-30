@@ -3,7 +3,15 @@ import { detectCorners } from "../utils/scanImage";
 import type { Corners } from "../utils/scanImage";
 
 /** Cámara en vivo: marca la hoja mientras apuntas y la captura sola cuando se queda quieta (o con el botón). */
-export default function ScanCamera({ count, lastThumb, onCapture, onClose }: { count: number; lastThumb?: string; onCapture: (f: File) => void; onClose: () => void }) {
+export interface ScanReview {
+  thumb: string; busy: boolean; index: number; filename: string;
+  canSave: boolean; saving: boolean; hint: string; savedMsg: string;
+}
+
+export default function ScanCamera({ count, lastThumb, review, onCapture, onClose, onRepeat, onDelete, onNext, onSave }: {
+  count: number; lastThumb?: string; review: ScanReview | null; onCapture: (f: File) => void; onClose: () => void;
+  onRepeat: () => void; onDelete: () => void; onNext: () => void; onSave: () => void;
+}) {
   const video = useRef<HTMLVideoElement>(null);
   const stream = useRef<MediaStream | null>(null);
   const [corners, setCorners] = useState<Corners | null>(null);
@@ -15,13 +23,19 @@ export default function ScanCamera({ count, lastThumb, onCapture, onClose }: { c
   const prev = useRef<Corners | null>(null);
   const cooling = useRef(0);
   const busy = useRef(false);
+  const [torchOk, setTorchOk] = useState(true);
   const autoRef = useRef(auto);
   autoRef.current = auto;
+  const reviewing = useRef(false);
+  reviewing.current = !!review;
+  useEffect(() => { if (!review) { stable.current = 0; prev.current = null; cooling.current = Date.now() + 1500; } }, [!!review]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     let alive = true;
     navigator.mediaDevices?.getUserMedia({ video: { facingMode: { ideal: "environment" }, width: { ideal: 4096 }, height: { ideal: 3072 } }, audio: false })
-      .then((s) => { if (!alive) { s.getTracks().forEach((t) => t.stop()); return; } stream.current = s; if (video.current) { video.current.srcObject = s; void video.current.play(); } })
+      .then((s) => { if (!alive) { s.getTracks().forEach((t) => t.stop()); return; } stream.current = s;
+        try { const caps = s.getVideoTracks()[0]?.getCapabilities?.() as (MediaTrackCapabilities & { torch?: boolean }) | undefined; if (caps && caps.torch === false) setTorchOk(false); } catch { /* sin datos */ }
+        if (video.current) { video.current.srcObject = s; void video.current.play(); } })
       .catch(() => setErr("No se pudo abrir la cámara. Usa «Subir imágenes» o «Foto del teléfono»."));
     return () => { alive = false; stream.current?.getTracks().forEach((t) => t.stop()); };
   }, []);
@@ -47,7 +61,7 @@ export default function ScanCamera({ count, lastThumb, onCapture, onClose }: { c
 
   useEffect(() => {
     const t = window.setInterval(async () => {
-      if (busy.current || err) return;
+      if (busy.current || err || reviewing.current) return;
       busy.current = true;
       try {
         const b = await grab(360);
@@ -66,7 +80,7 @@ export default function ScanCamera({ count, lastThumb, onCapture, onClose }: { c
 
   const toggleTorch = async () => {
     const tr = stream.current?.getVideoTracks()[0];
-    try { await tr?.applyConstraints({ advanced: [{ torch: !torch } as MediaTrackConstraintSet] }); setTorch(!torch); } catch { /* sin linterna */ }
+    try { await tr?.applyConstraints({ advanced: [{ torch: !torch } as MediaTrackConstraintSet] }); setTorch(!torch); } catch { setTorchOk(false); }
   };
 
   return (
@@ -81,8 +95,18 @@ export default function ScanCamera({ count, lastThumb, onCapture, onClose }: { c
         )}
         <div className="absolute left-0 right-0 top-0 flex items-center justify-between bg-gradient-to-b from-black/70 to-transparent p-3 text-sm">
           <span>{corners ? (stable.current >= 2 ? "Hoja detectada · quieto…" : "Hoja detectada") : "Apunta a la hoja"}</span>
-          <span>{count} hoja{count === 1 ? "" : "s"}</span>
+          <span className="flex items-center gap-3">
+            <span>{count} hoja{count === 1 ? "" : "s"}</span>
+            <button aria-label="Flash" title={torchOk ? (torch ? "Apagar flash" : "Encender flash") : "Este dispositivo no tiene flash"}
+              className={`flex h-9 w-9 items-center justify-center rounded-full border ${torch ? "border-yellow-300 bg-yellow-400 text-black" : "border-white/50 bg-black/40 text-white"} ${torchOk ? "" : "opacity-40"}`}
+              onClick={() => void toggleTorch()}>
+              <svg viewBox="0 0 24 24" width="20" height="20" fill={torch ? "currentColor" : "none"} stroke="currentColor" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round">
+                <path d="M13 2 4 14h7l-1 8 9-12h-7z" />{!torch && <path d="M3 3l18 18" />}
+              </svg>
+            </button>
+          </span>
         </div>
+        {review && <ReviewSheet r={review} onRepeat={onRepeat} onDelete={onDelete} onNext={onNext} onSave={onSave} />}
       </div>
       <div className="flex items-center justify-between gap-2 bg-black/90 p-3" style={{ paddingBottom: "max(12px, env(safe-area-inset-bottom))" }}>
         <div className="flex w-24 items-center gap-2">
@@ -91,7 +115,6 @@ export default function ScanCamera({ count, lastThumb, onCapture, onClose }: { c
         <button className="h-16 w-16 rounded-full border-4 border-white bg-white/90 active:scale-95 disabled:opacity-40" disabled={!!err} onClick={() => void shoot()} aria-label="Tomar foto" />
         <div className="flex w-24 flex-col items-end gap-1 text-xs">
           <label className="flex items-center gap-1"><input type="checkbox" checked={auto} onChange={(e) => setAuto(e.target.checked)} />Auto</label>
-          <button className="rounded border border-white/40 px-2 py-0.5" onClick={() => void toggleTorch()}>{torch ? "Luz ✓" : "Luz"}</button>
           <button className="rounded bg-cyan-500 px-3 py-1 font-semibold text-black" onClick={onClose}>Listo</button>
         </div>
       </div>
@@ -112,5 +135,28 @@ function PolyOverlay({ video, corners, ready }: { video: React.RefObject<HTMLVid
     <svg className="pointer-events-none absolute inset-0 h-full w-full">
       <polygon points={pts} fill={ready ? "rgba(34,197,94,.22)" : "rgba(56,208,247,.18)"} stroke={ready ? "#22c55e" : "#38d0f7"} strokeWidth="3" />
     </svg>
+  );
+}
+
+
+/** Resultado de la hoja recién tomada: se ve ya recortada y enderezada, con todo lo que se puede hacer ahí mismo. */
+function ReviewSheet({ r, onRepeat, onDelete, onNext, onSave }: { r: ScanReview; onRepeat: () => void; onDelete: () => void; onNext: () => void; onSave: () => void }) {
+  const btn = "flex flex-col items-center gap-0.5 rounded-lg border border-white/30 bg-white/10 px-3 py-2 text-[11px] active:scale-95 disabled:opacity-40";
+  return (
+    <div className="absolute inset-0 z-10 flex flex-col bg-black/95">
+      <div className="flex items-center justify-between p-3 text-sm"><b>Hoja {r.index}</b><span className="text-xs text-white/60">{r.busy ? "Procesando…" : "Recortada y enderezada"}</span></div>
+      <div className="relative min-h-0 flex-1 px-3">
+        {r.thumb ? <img src={r.thumb} alt={`Hoja ${r.index}`} className="mx-auto h-full max-w-full rounded bg-white object-contain" /> : null}
+        {r.busy && <div className="absolute inset-0 flex items-center justify-center"><span className="rounded bg-black/70 px-3 py-1 text-sm">Procesando…</span></div>}
+      </div>
+      {(r.hint || r.savedMsg) && <p className={`px-3 pt-2 text-center text-xs ${r.savedMsg ? "text-emerald-300" : "text-amber-300"}`}>{r.savedMsg || r.hint}</p>}
+      <div className="grid grid-cols-5 gap-2 p-3" style={{ paddingBottom: "max(12px, env(safe-area-inset-bottom))" }}>
+        <button className={btn} onClick={onRepeat}><span className="text-lg">↺</span>Repetir</button>
+        <a className={`${btn} ${r.thumb ? "" : "pointer-events-none opacity-40"}`} href={r.thumb} download={r.filename}><span className="text-lg">⭳</span>Descargar</a>
+        <button className={`${btn} text-red-300`} onClick={onDelete}><span className="text-lg">🗑</span>Eliminar</button>
+        <button className={btn} onClick={onNext} disabled={r.busy}><span className="text-lg">＋</span>Otra hoja</button>
+        <button className={`${btn} !border-cyan-400 !bg-cyan-500 font-semibold text-black`} disabled={!r.canSave || r.saving} onClick={onSave}><span className="text-lg">{r.saving ? "…" : "✓"}</span>{r.saving ? "Guardando" : "Guardar"}</button>
+      </div>
+    </div>
   );
 }

@@ -833,7 +833,7 @@ function RunTab({
         <div>
           <h3 className="text-sm font-semibold text-slate-700">Carpeta de evidencia fotográfica</h3>
           <p className="text-xs text-slate-500">
-            Descarga todas las fotos en una carpeta (ZIP) «Evidencia fotográfica SOT … cliente». Cada foto editada va con su original sin editar.
+            Descarga todas las fotos en una carpeta (ZIP) «ENTREGABLES FOTOGRÁFICOS SOT …» con una subcarpeta «FOTOS LADO …» por cada opción usada. Cada foto editada va con su original sin editar.
             Si usas varias opciones (site, cliente…), cada una tiene su subcarpeta; si es una sola, van directo en la carpeta principal.
           </p>
         </div>

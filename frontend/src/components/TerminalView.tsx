@@ -136,6 +136,19 @@ export default function TerminalView({ connected, theme, fontSize, hl, onSearchK
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [t.rev, connected, hl, paint, dragging]);
 
+  /** Texto de lo marcado conservando los saltos de línea y espacios tal cual se ven (cada fila es un bloque). */
+  const selectedText = (r: Range): string => {
+    const rows = Array.from(box.current?.querySelectorAll<HTMLElement>("[data-y]") ?? []).filter((el) => r.intersectsNode(el));
+    if (!rows.length) return String(r);
+    return rows.map((el) => {
+      const tr = document.createRange();
+      tr.selectNodeContents(el);
+      if (r.compareBoundaryPoints(Range.START_TO_START, tr) > 0) tr.setStart(r.startContainer, r.startOffset);
+      if (r.compareBoundaryPoints(Range.END_TO_END, tr) < 0) tr.setEnd(r.endContainer, r.endOffset);
+      return tr.toString().replace(/\u00a0/g, " ").replace(/[ \t]+$/g, "");
+    }).join("\n");
+  };
+
   /** Copia al marcar (como MobaXterm): al soltar el mouse lo seleccionado ya está en el portapapeles. */
   const copySelection = () => {
     const sel = window.getSelection();
@@ -147,9 +160,8 @@ export default function TerminalView({ connected, theme, fontSize, hl, onSearchK
     if (r.compareBoundaryPoints(Range.START_TO_START, br) < 0) r.setStart(br.startContainer, br.startOffset);
     if (r.compareBoundaryPoints(Range.END_TO_END, br) > 0) r.setEnd(br.endContainer, br.endOffset);
     sel.removeAllRanges(); sel.addRange(r);
-    const txt = String(r);
-    if (!txt) return false;
-    const clean = txt.replace(/\u00a0/g, " ").replace(/[ \t]+$/gm, "");
+    const clean = selectedText(r);
+    if (!clean) return false;
     void navigator.clipboard?.writeText(clean).catch(() => {
       const ta = document.createElement("textarea");        // sin permiso del portapapeles: método antiguo
       ta.value = clean; ta.style.cssText = "position:fixed;opacity:0"; document.body.appendChild(ta); ta.select();
@@ -200,6 +212,12 @@ export default function TerminalView({ connected, theme, fontSize, hl, onSearchK
       onMouseDown={(e) => { if (e.button === 0) { setDragging(true); document.body.classList.add("vt-dragging"); } }}
       onMouseUp={() => { setDragging(false); document.body.classList.remove("vt-dragging"); if (autoCopy) window.setTimeout(copySelection, 0); }}
       onDoubleClick={() => { if (autoCopy) window.setTimeout(copySelection, 0); }}
+      onCopy={(e) => {   // Ctrl+C / Ctrl+Shift+C / menú del navegador: también con saltos de línea reales
+        const sel = window.getSelection();
+        if (!sel || !sel.rangeCount) return;
+        const txt = selectedText(sel.getRangeAt(0));
+        if (txt) { e.clipboardData.setData("text/plain", txt); e.preventDefault(); }
+      }}
       onFocus={() => setFocus(true)}
       onBlur={() => setFocus(false)}
       onKeyDown={(e) => {
@@ -220,7 +238,8 @@ export default function TerminalView({ connected, theme, fontSize, hl, onSearchK
       // clic derecho: con la copia automática pega (como MobaXterm); sin ella copia lo marcado o, si no hay nada, pega
       onContextMenu={(e) => {
         e.preventDefault();
-        const sel = String(window.getSelection());
+        const rg = window.getSelection();
+        const sel = rg && rg.rangeCount ? selectedText(rg.getRangeAt(0)) : "";
         if (!autoCopy && sel) { void navigator.clipboard?.writeText(sel).catch(() => undefined); window.getSelection()?.removeAllRanges(); } else { window.getSelection()?.removeAllRanges(); void paste(); }
       }}
       dangerouslySetInnerHTML={{ __html: html }}

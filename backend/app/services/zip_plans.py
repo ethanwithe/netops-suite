@@ -51,21 +51,27 @@ class _Unique:
         return cand
 
 
+def _lado_folder(label: Optional[str]) -> str:
+    """«Cliente» / «Lado cliente» -> «FOTOS LADO CLIENTE»."""
+    t = re.sub(r"^\s*lado\s+", "", (label or "").strip(), flags=re.I)
+    return safe_name(f"FOTOS LADO {t}".upper() if t else "FOTOS", "FOTOS")
+
+
 def plan_evidence(req: dict, resolve_upload: Callable[[Optional[str]], Optional[str]]):
     """-> (carpeta raíz, entradas, total, faltantes, subcarpetas). req = lo que envía la pantalla de fotos."""
     sot = clean_part(_SOT_PREFIX.sub("", req.get("sot") or ""))
     cliente = clean_part(req.get("cliente"))
-    root = "Evidencia fotográfica"
+    root = "ENTREGABLES FOTOGRÁFICOS"
     if sot:
         root += f" SOT {sot}"
     if cliente:
         root += f" {cliente}"
     items = [i for i in req.get("items") or [] if i.get("path") or i.get("original_path")]
     labels = list(dict.fromkeys((i.get("lado_label") or "").strip() for i in items))
-    use_sub = len(labels) > 1
+    use_sub = True        # siempre: ENTREGABLES FOTOGRÁFICOS SOT … / FOTOS LADO …
     unique, counters, entries, missing = _Unique(), {}, [], 0
     for it in items:
-        sub = safe_name(it.get("lado_label") or "", "General") if use_sub else ""
+        sub = _lado_folder(it.get("lado_label"))
         counters[sub] = counters.get(sub, 0) + 1
         nm = re.sub(r"\s*\((?:editada|sin editar)\)\s*$", "", it.get("nombre") or "", flags=re.I)   # nombres viejos: sin «(editada)»
         base = f"{counters[sub]:02d} {safe_name(nm)}"
@@ -82,7 +88,7 @@ def plan_evidence(req: dict, resolve_upload: Callable[[Optional[str]], Optional[
             ext = os.path.splitext(orig)[1] or ".jpg"
             ofolder = f"{folder}/Originales"       # misma foto sin editar, con el mismo nombre, en su propia carpeta
             entries.append((f"{ofolder}/{unique(ofolder, base + ext)}", orig))
-    folders = [(safe_name(l, "General") if use_sub else "") for l in labels]
+    folders = [_lado_folder(l) for l in labels]
     return root, entries, len(items), missing, folders
 
 

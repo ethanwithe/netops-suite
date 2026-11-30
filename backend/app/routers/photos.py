@@ -422,7 +422,7 @@ def _safe_name(text: str, fallback: str = "foto", limit: int = 80) -> str:
 @router.post("/evidence-zip")
 def build_evidence_zip(payload: schemas.EvidenceRequest):
     """
-    ZIP «Evidencia fotográfica SOT <sot> <cliente>». Si las fotos son de varias
+    ZIP «ENTREGABLES FOTOGRÁFICOS SOT <sot> <cliente>». Si las fotos son de varias
     opciones (site, cliente...), cada una va en su subcarpeta; si es una sola,
     van directo en la carpeta principal. Cada foto editada lleva también su original.
     (Qué entra y cómo se escribe: services/zip_plans.py, el mismo código que usa el generador local.)
