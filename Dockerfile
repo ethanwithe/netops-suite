@@ -25,6 +25,7 @@ WORKDIR /app
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
         gcc libpq-dev \
+        libreoffice-writer libreoffice-impress libreoffice-calc fonts-liberation fonts-crosextra-carlito fonts-crosextra-caladea \
     && rm -rf /var/lib/apt/lists/*
 
 COPY backend/requirements.txt .

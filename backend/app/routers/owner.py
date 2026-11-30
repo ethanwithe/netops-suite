@@ -8,6 +8,7 @@ import re
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app import models
@@ -297,3 +298,91 @@ def purge_now(actor: models.User = Depends(owner_user), db: Session = Depends(ge
     res = retention.purge_all(db)
     log_activity(db, actor, "purga_manual", str(res))
     return res
+
+
+# ---------------------------------------------------------------- más herramientas del dueño
+class ActiveIn(BaseModel):
+    active: bool
+
+
+@router.post("/tenants/{tid}/users/{uid}/active")
+def tenant_user_active(tid: str, uid: str, p: ActiveIn, actor: models.User = Depends(owner_user), db: Session = Depends(get_db)):
+    """Activa o desactiva una cuenta de la contrata (al desactivarla se cierran sus sesiones)."""
+    u = db.get(models.User, uid)
+    if not u or u.tenant_id != tid or u.role == "owner":
+        raise HTTPException(404, "El usuario no existe en esa contrata.")
+    u.active = p.active
+    if not p.active:
+        u.token_version = (u.token_version or 0) + 1
+    db.commit()
+    log_activity(db, actor, "usuario_activado" if p.active else "usuario_desactivado", u.username)
+    return {"ok": True, "active": u.active}
+
+
+@router.post("/tenants/{tid}/users/{uid}/logout")
+def tenant_user_logout(tid: str, uid: str, actor: models.User = Depends(owner_user), db: Session = Depends(get_db)):
+    u = db.get(models.User, uid)
+    if not u or u.tenant_id != tid:
+        raise HTTPException(404, "El usuario no existe en esa contrata.")
+    u.token_version = (u.token_version or 0) + 1
+    db.commit()
+    log_activity(db, actor, "sesion_cerrada_por_dueno", u.username)
+    return {"ok": True}
+
+
+@router.post("/tenants/{tid}/logout-all")
+def tenant_logout_all(tid: str, actor: models.User = Depends(owner_user), db: Session = Depends(get_db)):
+    """Cierra las sesiones de todos los usuarios de la contrata (tienen que volver a iniciar sesión)."""
+    t = _tenant(db, tid)
+    n = 0
+    for u in db.query(models.User).filter(models.User.tenant_id == t.id).all():
+        u.token_version = (u.token_version or 0) + 1
+        n += 1
+    db.commit()
+    log_activity(db, actor, "sesiones_cerradas_contrata", f"{t.name}: {n} usuarios")
+    return {"ok": True, "users": n}
+
+
+@router.get("/activity")
+def global_activity(tenant: str = "", q: str = "", limit: int = 150, _: models.User = Depends(owner_user), db: Session = Depends(get_db)):
+    """Actividad de todas las contratas (o de una) con búsqueda por usuario, acción o detalle."""
+    names = {t.id: t.name for t in db.query(models.Tenant).all()}
+    users = {u.id: u.tenant_id for u in db.query(models.User).all()}
+    qq = db.query(models.ActivityLog)
+    if tenant:
+        ids = [uid for uid, tid in users.items() if tid == tenant]
+        qq = qq.filter(models.ActivityLog.user_id.in_(ids)) if ids else qq.filter(models.ActivityLog.id == "-")
+    if q.strip():
+        like = f"%{q.strip().lower()}%"
+        qq = qq.filter((func.lower(models.ActivityLog.username).like(like)) | (func.lower(models.ActivityLog.action).like(like)) | (func.lower(models.ActivityLog.detail).like(like)))
+    rows = qq.order_by(models.ActivityLog.at.desc()).limit(max(1, min(limit, 500))).all()
+    return [{"id": r.id, "username": r.username, "action": r.action, "detail": r.detail, "at": r.at.isoformat() + "Z",
+             "tenant": names.get(users.get(r.user_id) or "", "")} for r in rows]
+
+
+class OwnerAnnounceIn(BaseModel):
+    text: str = Field(default="", max_length=600)
+    level: str = "info"
+    active: bool = True
+
+
+@router.put("/announcement")
+def owner_announcement(p: OwnerAnnounceIn, actor: models.User = Depends(owner_user), db: Session = Depends(get_db)):
+    """Anuncio para todas las contratas (franja arriba de la app). Con texto vacío se retira."""
+    if p.level not in ("info", "warn", "alert"):
+        raise HTTPException(400, "Nivel no válido.")
+    import secrets
+    row = db.get(models.AppSetting, "announcement") or models.AppSetting(key="announcement")
+    row.value = {"text": p.text.strip(), "level": p.level, "active": p.active and bool(p.text.strip()), "id": secrets.token_hex(4)}
+    row.updated_at, row.updated_by = dt.datetime.utcnow(), actor.username
+    db.add(row)
+    db.commit()
+    log_activity(db, actor, "anuncio", ("publicado: " if row.value["active"] else "retirado: ") + p.text.strip()[:80])
+    return {"ok": True, **row.value}
+
+
+@router.get("/announcement")
+def owner_announcement_get(_: models.User = Depends(owner_user), db: Session = Depends(get_db)):
+    row = db.get(models.AppSetting, "announcement")
+    v = (row.value if row else None) or {}
+    return {"text": v.get("text", ""), "level": v.get("level", "info"), "active": bool(v.get("active"))}

@@ -233,7 +233,7 @@ function Viewer({ f, list, onOpen, onClose, onDownload }: { f: DFile; list: DFil
       <div className="relative flex min-h-0 flex-1 items-center justify-center p-2" onClick={(e) => e.stopPropagation()}>
         {isImg(f) && <img src={inl(f)} alt={f.name} className="max-h-full max-w-full object-contain" />}
         {isPdf(f) && <iframe src={inl(f)} title={f.name} className="h-full w-full max-w-4xl rounded bg-white" />}
-        {!isImg(f) && !isPdf(f) && <iframe src={previewUrl(f)} title={f.name} sandbox="" className="h-full w-full max-w-4xl rounded bg-white" />}
+        {!isImg(f) && !isPdf(f) && <iframe src={previewUrl(f)} title={f.name} className="h-full w-full max-w-4xl rounded bg-white" />}
         {idx > 0 && <button className="absolute left-2 top-1/2 -translate-y-1/2 rounded-full bg-white/20 px-3 py-2 text-2xl text-white" onClick={() => onOpen(list[idx - 1])} aria-label="Anterior">‹</button>}
         {idx >= 0 && idx < list.length - 1 && <button className="absolute right-2 top-1/2 -translate-y-1/2 rounded-full bg-white/20 px-3 py-2 text-2xl text-white" onClick={() => onOpen(list[idx + 1])} aria-label="Siguiente">›</button>}
       </div>

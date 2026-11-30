@@ -186,6 +186,9 @@ def preview(source: str = "output", name: str = "", client_id: str = "", fmt: st
         if not p or not p.is_file():
             raise HTTPException(404, "El archivo no existe.")
         data, nm = p.read_bytes(), base
+    pdf = FP.office_pdf(nm, data)          # Word/PowerPoint/Excel: con LibreOffice se ven igual que el original
+    if pdf:
+        return Response(pdf, media_type="application/pdf", headers={"Cache-Control": "private, max-age=300", "Content-Disposition": "inline; filename=\"vista.pdf\""})
     return Response(FP.render(nm, data), media_type="text/html; charset=utf-8",
                     headers={"Cache-Control": "no-store", "Content-Security-Policy": "sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'"})
 

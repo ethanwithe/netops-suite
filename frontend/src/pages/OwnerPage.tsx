@@ -179,18 +179,38 @@ function Detail({ t, onChanged }: { t: Tenant; onChanged: () => void }) {
     try { await api.post(`/owner/tenants/${t.id}/users/${u.id}/password`, { password: pw }); setMsg("Contraseña restablecida."); }
     catch (e) { setMsg(apiErrorMessage(e, "No se pudo restablecer.")); }
   };
+  const setActive = async (u: TUser, active: boolean) => {
+    try { await api.post(`/owner/tenants/${t.id}/users/${u.id}/active`, { active }); await load(); onChanged(); }
+    catch (e) { setMsg(apiErrorMessage(e, "No se pudo cambiar el estado.")); }
+  };
+  const logoutUser = async (u: TUser) => {
+    try { await api.post(`/owner/tenants/${t.id}/users/${u.id}/logout`); setMsg(`Sesiones de ${u.username} cerradas.`); } catch (e) { setMsg(apiErrorMessage(e, "No se pudo cerrar.")); }
+  };
+  const logoutAll = async () => {
+    if (!window.confirm(`¿Cerrar las sesiones de todos los usuarios de ${t.name}? Tendrán que iniciar sesión otra vez.`)) return;
+    try { const r = await api.post<{ users: number }>(`/owner/tenants/${t.id}/logout-all`); setMsg(`Sesiones cerradas (${r.data.users} usuarios).`); } catch (e) { setMsg(apiErrorMessage(e, "No se pudo cerrar.")); }
+  };
   return (
     <div className="space-y-3 border-t border-slate-200 pt-3 dark:border-slate-700">
       <License t={t} onDone={onChanged} />
+      <div className="flex flex-wrap items-center gap-2 text-xs">
+        <button className="btn-secondary text-xs" onClick={() => void logoutAll()}>Cerrar sesiones de toda la contrata</button>
+        {msg && <span className="text-slate-600">{msg}</span>}
+      </div>
       <div>
         <div className="mb-1 text-sm font-semibold">Usuarios de esta contrata</div>
         <table className="w-full text-xs">
-          <thead><tr className="text-left text-slate-500"><th>Usuario</th><th>Rol</th><th>Clientes</th><th>Último acceso</th><th /></tr></thead>
+          <thead><tr className="text-left text-slate-500"><th>Usuario</th><th>Rol</th><th>Clientes</th><th>Último acceso</th><th>Estado</th><th /></tr></thead>
           <tbody>{users.map((u) => (
             <tr key={u.id} className="border-t border-slate-100 dark:border-slate-800">
               <td>{u.username}{u.full_name ? ` · ${u.full_name}` : ""}</td><td>{u.role}</td><td>{u.clients}</td>
               <td>{u.last_login ? new Date(u.last_login).toLocaleString() : "nunca"}</td>
-              <td className="text-right"><button className="text-brand-600 hover:underline" onClick={() => void reset(u)}>Restablecer clave</button></td>
+              <td className={u.active ? "text-emerald-600" : "text-red-600"}>{u.active ? "Activo" : "Desactivado"}</td>
+              <td className="space-x-2 whitespace-nowrap text-right">
+                <button className="text-brand-600 hover:underline" onClick={() => void setActive(u, !u.active)}>{u.active ? "Desactivar" : "Activar"}</button>
+                <button className="text-brand-600 hover:underline" onClick={() => void logoutUser(u)}>Cerrar sesión</button>
+                <button className="text-brand-600 hover:underline" onClick={() => void reset(u)}>Restablecer clave</button>
+              </td>
             </tr>))}</tbody>
         </table>
         <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
@@ -201,7 +221,6 @@ function Detail({ t, onChanged }: { t: Tenant; onChanged: () => void }) {
             <option value="superadmin">Superadmin</option><option value="admin">Admin</option><option value="user">Usuario</option>
           </select>
           <button className="btn-secondary text-xs" onClick={() => void add()}>Crear usuario</button>
-          {msg && <span className="text-slate-600">{msg}</span>}
         </div>
       </div>
       <div>
@@ -242,12 +261,77 @@ function Requests({ onDone }: { onDone: () => void }) {
   );
 }
 
+/** Anuncio para todas las contratas. */
+function Announce() {
+  const [text, setText] = useState("");
+  const [level, setLevel] = useState("info");
+  const [active, setActive] = useState(false);
+  const [msg, setMsg] = useState("");
+  useEffect(() => { api.get<{ text: string; level: string; active: boolean }>("/owner/announcement").then((r) => { setText(r.data.text); setLevel(r.data.level); setActive(r.data.active); }).catch(() => undefined); }, []);
+  const go = async (retire: boolean) => {
+    try { const r = await api.put<{ active: boolean }>("/owner/announcement", { text: retire ? "" : text, level, active: !retire }); setActive(r.data.active); if (retire) setText(""); setMsg(retire ? "Anuncio retirado." : "Anuncio publicado para todas las contratas."); }
+    catch (e) { setMsg(apiErrorMessage(e, "No se pudo publicar.")); }
+  };
+  return (
+    <div className="card space-y-2">
+      <div className="text-sm font-semibold">Anuncio para todas las contratas {active && <span className="ml-1 rounded bg-emerald-100 px-1.5 py-0.5 text-[11px] text-emerald-700">publicado</span>}</div>
+      <div className="flex flex-wrap items-center gap-2">
+        <input className="input min-w-[200px] flex-1" maxLength={600} placeholder="Ej.: Mantenimiento el domingo de 2 a 4 a. m." value={text} onChange={(e) => setText(e.target.value)} />
+        <select className="input w-32" value={level} onChange={(e) => setLevel(e.target.value)}><option value="info">Informativo</option><option value="warn">Aviso</option><option value="alert">Alerta</option></select>
+        <button className="btn-primary text-xs" disabled={!text.trim()} onClick={() => void go(false)}>Publicar</button>
+        {active && <button className="btn-secondary text-xs" onClick={() => void go(true)}>Retirar</button>}
+      </div>
+      {msg && <p className="text-xs text-slate-500">{msg}</p>}
+    </div>
+  );
+}
+
+/** Actividad de todas las contratas con buscador. */
+function GlobalActivity({ tenants }: { tenants: Tenant[] }) {
+  const [open, setOpen] = useState(false);
+  const [rows, setRows] = useState<(Act & { tenant: string })[]>([]);
+  const [q, setQ] = useState("");
+  const [tid, setTid] = useState("");
+  const load = useCallback(() => { api.get<(Act & { tenant: string })[]>("/owner/activity", { params: { q, tenant: tid, limit: 200 } }).then((r) => setRows(r.data)).catch(() => undefined); }, [q, tid]);
+  useEffect(() => { if (!open) return; const t = window.setTimeout(load, 250); return () => window.clearTimeout(t); }, [open, load]);
+  return (
+    <div className="card space-y-2">
+      <button className="flex w-full items-center justify-between text-left text-sm font-semibold" onClick={() => setOpen(!open)}>Actividad de todas las contratas<span className="text-xs font-normal text-slate-500">{open ? "ocultar" : "ver"}</span></button>
+      {open && (
+        <>
+          <div className="flex flex-wrap gap-2">
+            <input className="input min-w-[160px] flex-1" placeholder="Buscar usuario, acción o detalle…" value={q} onChange={(e) => setQ(e.target.value)} />
+            <select className="input w-48" value={tid} onChange={(e) => setTid(e.target.value)}><option value="">Todas las contratas</option>{tenants.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select>
+            <button className="btn-secondary text-xs" onClick={load}>Actualizar</button>
+          </div>
+          {!rows.length && <p className="text-xs text-slate-400">Sin resultados.</p>}
+          <ul className="max-h-72 overflow-y-auto text-xs">{rows.map((a) => <li key={a.id} className="border-t border-slate-100 py-0.5 dark:border-slate-800">{new Date(a.at).toLocaleString()} · <b>{a.tenant || "—"}</b> · {a.username} · {a.action} {a.detail}</li>)}</ul>
+        </>
+      )}
+    </div>
+  );
+}
+
+const FILTERS: [string, string][] = [["", "Todas"], ["activa", "Activas"], ["por_vencer", "Vencen en 7 días"], ["vencida", "Vencidas"], ["suspendida", "Suspendidas"]];
+
+function exportCsv(rows: Tenant[]) {
+  const esc = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+  const lines = [["Contrata", "Estado", "Vence", "Días restantes", "Usuarios", "Clientes", "Guardado (días)"].map(esc).join(",")];
+  for (const t of rows) lines.push([t.name, t.problem ? (t.active ? "Vencida" : "Suspendida") : "Activa", t.license_until || "Sin vencimiento", t.days_left == null ? "" : Math.floor(t.days_left), t.users, t.clients, t.retention_days || "siempre"].map(esc).join(","));
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob(["\ufeff" + lines.join("\n")], { type: "text/csv;charset=utf-8" }));
+  a.download = `contratas-${new Date().toISOString().slice(0, 10)}.csv`;
+  a.click();
+  window.setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+
 export default function OwnerPage() {
   const [d, setD] = useState<Dash | null>(null);
   const [feats, setFeats] = useState<Feat[]>([]);
   const [edit, setEdit] = useState<Tenant | "new" | null>(null);
   const [open, setOpen] = useState<string | null>(null);
   const [q, setQ] = useState("");
+  const [flt, setFlt] = useState("");
   const [err, setErr] = useState("");
   const load = useCallback(async () => {
     try {
@@ -257,7 +341,8 @@ export default function OwnerPage() {
   }, []);
   useEffect(() => { void load(); const t = window.setInterval(() => void load(), 30000); return () => window.clearInterval(t); }, [load]);
   if (!d) return <div className="card text-sm">{err || <span className="inline-flex items-center gap-2"><Spinner />Cargando…</span>}</div>;
-  const rows = d.tenants.filter((t) => t.name.toLowerCase().includes(q.trim().toLowerCase()));
+  const kind = (t: Tenant) => (t.problem ? (t.active ? "vencida" : "suspendida") : t.days_left != null && t.days_left <= 7 ? "por_vencer" : "activa");
+  const rows = d.tenants.filter((t) => t.name.toLowerCase().includes(q.trim().toLowerCase()) && (!flt || kind(t) === flt));
   return (
     <div className="space-y-4">
       <h2 className="page-title">Panel del dueño</h2>
@@ -267,10 +352,15 @@ export default function OwnerPage() {
         <Stat l="Conectados 24 h" v={d.conectados_24h} /><Stat l="Acciones 24 h" v={d.actividad_24h} />
       </div>
       <Requests onDone={() => void load()} />
+      <Announce />
       <div className="flex flex-wrap items-center gap-2">
         <input className="input max-w-xs" placeholder="Buscar contrata…" value={q} onChange={(e) => setQ(e.target.value)} />
         <button className="btn-primary" onClick={() => setEdit("new")}>Nueva contrata</button>
+        <button className="btn-secondary" onClick={() => exportCsv(rows)} title="Descarga la lista (Excel) con estado y vencimientos">Exportar lista</button>
         {err && <span className="text-sm text-red-600">{err}</span>}
+      </div>
+      <div className="flex flex-wrap gap-1.5 text-xs">
+        {FILTERS.map(([k, l]) => <button key={k} className={`rounded-full border px-3 py-1 ${flt === k ? "border-sky-500 bg-sky-50 text-sky-700" : "border-slate-200"}`} onClick={() => setFlt(k)}>{l}</button>)}
       </div>
       {rows.map((t) => (
         <div key={t.id} className="card space-y-2">
@@ -288,6 +378,7 @@ export default function OwnerPage() {
         </div>
       ))}
       {!rows.length && <p className="text-sm text-slate-500">No hay contratas que coincidan.</p>}
+      <GlobalActivity tenants={d.tenants} />
       {edit && <TenantForm t={edit === "new" ? null : edit} feats={feats} onClose={() => setEdit(null)} onSaved={() => { setEdit(null); void load(); }} />}
     </div>
   );

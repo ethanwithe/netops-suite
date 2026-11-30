@@ -738,3 +738,9 @@ html[data-liquid="on"] .hdr-glass::before {
   background: var(--lg-fill), rgb(var(--surface) / .38);
   -webkit-backdrop-filter: blur(12px) saturate(1.5); backdrop-filter: blur(12px) saturate(1.5);
 }
+
+/* «.card» fija position:relative y, al ir después de las utilidades de Tailwind, anulaba «absolute»/«fixed» de los menús
+   desplegables (el menú ≡, la «i» de sincronización, el menú del usuario): quedaban en la fila y estiraban toda la barra. */
+.card.absolute { position: absolute; }
+.card.fixed { position: fixed; }
+.card.sticky { position: sticky; }
