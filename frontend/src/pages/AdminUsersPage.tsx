@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { apiErrorMessage } from "../api/client";
 import Spinner from "../components/Spinner";
 import { createUser, deleteUser, forceLogout, listFeatures, listUsers, resetPassword, updateUser } from "../store/admin";
@@ -35,37 +35,81 @@ export default function AdminUsersPage() {
     catch (e) { alert(apiErrorMessage(e, "No se pudo cambiar el estado.")); }
   }
 
+  const [q, setQ] = useState("");
+  const [fRole, setFRole] = useState("");
+  const [fState, setFState] = useState("");
+  const [showFilters, setShowFilters] = useState(false);
+  const shown = useMemo(() => {
+    const t = q.trim().toLowerCase();
+    return users.filter((u) =>
+      (!t || [u.username, u.full_name, u.email, u.phone, u.cargo].some((v) => (v || "").toLowerCase().includes(t))) &&
+      (!fRole || u.role === fRole) &&
+      (!fState || (fState === "activo" ? u.active && !u.access_problem : fState === "inactivo" ? !u.active : u.active && !!u.access_problem)));
+  }, [users, q, fRole, fState]);
+  const nFilters = (fRole ? 1 : 0) + (fState ? 1 : 0);
+
+  async function remove(u: AdminUser) {
+    if (!confirm(`¿Eliminar a @${u.username}? Si tiene clientes, se te pedirá desactivarlo.`)) return;
+    try { await deleteUser(u.id); await reload(); }
+    catch (e) { alert(apiErrorMessage(e, "No se pudo eliminar.")); }
+  }
+
   return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-center gap-3">
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center gap-2">
         <div className="flex-1">
-          <h2 className="page-title">Usuarios</h2>
-          <p className="text-sm text-slate-500">Tú creas las cuentas (no hay registro). El nombre completo sirve para asociar a cada persona con los clientes que hizo.</p>
+          <h2 className="page-title">Usuarios <span className="text-sm font-normal text-slate-400">({shown.length}{shown.length !== users.length ? ` de ${users.length}` : ""})</span></h2>
         </div>
-        <button className="btn-primary text-sm" onClick={() => setEditing("new")}>Crear usuario</button>
+        <button className="btn-primary text-sm" onClick={() => setEditing("new")}>+ Crear usuario</button>
       </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <input className="input min-w-[180px] flex-1" placeholder="Buscar por nombre, usuario, correo, teléfono o cargo…" value={q} onChange={(e) => setQ(e.target.value)} />
+        {q && <button className="btn-secondary text-xs" onClick={() => setQ("")}>Limpiar</button>}
+        <button className={`btn-secondary text-xs ${nFilters ? "ring-2 ring-sky-400" : ""}`} onClick={() => setShowFilters((v) => !v)}>
+          Filtrar{nFilters ? ` (${nFilters})` : ""}
+        </button>
+      </div>
+      {showFilters && (
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <span className="text-slate-500">Rol:</span>
+          {[["", "Todos"], ["user", "Usuario"], ["admin", "Administrador"], ["superadmin", "Superadmin"]].map(([k, l]) => (
+            <button key={k} className={`rounded-full border px-3 py-1 ${fRole === k ? "border-sky-500 bg-sky-50 text-sky-700" : "border-slate-200"}`} onClick={() => setFRole(k)}>{l}</button>
+          ))}
+          <span className="ml-2 text-slate-500">Estado:</span>
+          {[["", "Todos"], ["activo", "Con acceso"], ["bloqueado", "Sin acceso ahora"], ["inactivo", "Desactivados"]].map(([k, l]) => (
+            <button key={k} className={`rounded-full border px-3 py-1 ${fState === k ? "border-sky-500 bg-sky-50 text-sky-700" : "border-slate-200"}`} onClick={() => setFState(k)}>{l}</button>
+          ))}
+          {nFilters > 0 && <button className="text-sky-600 underline" onClick={() => { setFRole(""); setFState(""); }}>Quitar filtros</button>}
+        </div>
+      )}
       {error && <p className="text-sm text-red-600">{error}</p>}
       {loading ? <Spinner /> : (
-        <div className="space-y-2">
-          {users.map((u) => (
-            <div key={u.id} className={`card flex flex-wrap items-center gap-3 ${u.active ? "" : "opacity-60"}`}>
-              <Avatar me={u} size={40} />
-              <div className="min-w-[180px] flex-1">
-                <p className="font-semibold text-slate-800">{u.full_name || "(sin nombre)"} <span className="font-normal text-slate-500">@{u.username}</span></p>
-                <p className="text-xs text-slate-500">
-                  {ROLE[u.role]} · {u.clients} cliente(s) · {u.points} punto(s) · último ingreso: {when(u.last_login)}
-                </p>
-                <p className="text-xs">
-                  {!u.active ? <span className="text-red-600">Desactivado</span>
-                    : u.access_problem ? <span className="text-amber-600">Sin acceso ahora: {u.access_problem}</span>
-                    : <span className="text-emerald-600">Con acceso</span>}
-                  {u.valid_until && <span className="text-slate-400"> · hasta {u.valid_until}</span>}
-                  {u.daily_start && u.daily_end && <span className="text-slate-400"> · {u.daily_start}–{u.daily_end}</span>}
-                </p>
-              </div>
-              <div className="flex flex-wrap gap-2">
-                <button className="btn-secondary text-xs" onClick={() => setEditing(u)}>Editar</button>
-                {u.id !== me?.id && <button className="btn-secondary text-xs" onClick={() => void toggle(u)}>{u.active ? "Desactivar" : "Activar"}</button>}
+        <div className="divide-y divide-slate-100 overflow-hidden rounded-lg border border-slate-200 bg-white dark:divide-slate-800 dark:border-slate-700 dark:bg-slate-900">
+          {shown.length === 0 && <p className="p-4 text-center text-sm text-slate-400">Ningún usuario coincide.</p>}
+          {shown.map((u) => (
+            <div key={u.id} className={`flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-1.5 hover:bg-slate-50 dark:hover:bg-slate-800 ${u.active ? "" : "opacity-60"}`}>
+              <button className="flex min-w-[170px] flex-1 items-center gap-2 text-left" onClick={() => setEditing(u)} title="Editar">
+                <Avatar me={u} size={28} />
+                <span className="min-w-0">
+                  <span className="block truncate text-sm font-medium text-slate-800 dark:text-slate-100">
+                    {u.full_name || "(sin nombre)"} <span className="font-normal text-slate-500">@{u.username}</span>
+                  </span>
+                  <span className="block truncate text-[11px] text-slate-500">
+                    {ROLE[u.role]} · {u.clients} cliente(s) · {u.points} pto(s) · {when(u.last_login)}
+                  </span>
+                </span>
+              </button>
+              <span className="text-[11px]">
+                {!u.active ? <span className="text-red-600">Desactivado</span>
+                  : u.access_problem ? <span className="text-amber-600" title={u.access_problem}>Sin acceso ahora</span>
+                  : <span className="text-emerald-600">Con acceso</span>}
+              </span>
+              <div className="flex items-center gap-1">
+                {u.id !== me?.id && (
+                  <input type="checkbox" className="ios" checked={u.active} title={u.active ? "Desactivar" : "Activar"} onChange={() => void toggle(u)} />
+                )}
+                <button className="btn-secondary px-2 py-0.5 text-xs" onClick={() => setEditing(u)}>Editar</button>
+                {u.id !== me?.id && <button className="rounded border border-red-200 px-2 py-0.5 text-xs text-red-600 hover:bg-red-50" onClick={() => void remove(u)} title="Eliminar">Eliminar</button>}
               </div>
             </div>
           ))}

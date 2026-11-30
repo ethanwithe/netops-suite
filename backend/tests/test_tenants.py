@@ -372,3 +372,23 @@ def test_zip_evidencia_sin_la_palabra_editada():
     names = [e[0] for e in entries]
     assert not any("editada" in n.lower() or "sin editar" in n.lower() for n in names)
     assert any(n.endswith("/01 ONT.jpg") for n in names) and any("/Originales/01 ONT.jpg" in n for n in names)
+def test_usuarios_creados_en_escritorio_suben_a_la_nube(client):
+    """La nube recibe cuentas del escritorio (contraseña ya cifrada), las deja en la contrata del admin y las puede borrar."""
+    from app.services import security
+    uid = uuid.uuid4().hex
+    d = {"id": uid, "username": "tecnico.escritorio", "role": "user", "full_name": "Técnico Escritorio",
+         "password_hash": security.hash_password("clave-segura-1"), "active": True, "permissions": {"escanear": True, "zzz": True}}
+    r = client.post("/api/sync/users/push", json={"upserts": [d], "deletes": []})
+    assert r.status_code == 200, r.text
+    assert r.json()["upserts"] == 1
+    rows = client.get("/api/admin/users").json()
+    u = next(x for x in rows if x["id"] == uid)
+    assert u["full_name"] == "Técnico Escritorio" and "zzz" not in u["raw_permissions"]
+    c2, r2 = _login("tecnico.escritorio", "clave-segura-1")
+    assert r2.status_code == 200, r2.text
+    # un usuario sin contraseña no se crea; un rol alto no pasa si no eres superadmin se valida igual
+    bad = {"id": uuid.uuid4().hex, "username": "sin.clave", "role": "user"}
+    assert client.post("/api/sync/users/push", json={"upserts": [bad], "deletes": []}).json()["skipped"] == 1
+    r = client.post("/api/sync/users/push", json={"upserts": [], "deletes": [uid]})
+    assert r.json()["deletes"] == 1
+    assert all(x["id"] != uid for x in client.get("/api/admin/users").json())
