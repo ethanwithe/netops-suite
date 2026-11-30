@@ -264,7 +264,7 @@ export default function Layout() {
       </aside>
 
       <div className="relative flex min-w-0 flex-1 flex-col">
-        <header className="glass relative z-20 flex shrink-0 items-center gap-3 px-3 py-2" style={{ borderWidth: "0 0 1px", paddingTop: "max(.5rem, env(safe-area-inset-top))" }}>
+        <header className="glass hdr-glass relative z-20 flex shrink-0 items-center gap-3 px-3 py-2" style={{ borderWidth: "0 0 1px", paddingTop: "max(.5rem, env(safe-area-inset-top))" }}>
           <button className="lg rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:border-cyan2-500 hover:bg-slate-50" onClick={toggle} aria-label="Mostrar u ocultar el menú">
             Módulos
           </button>

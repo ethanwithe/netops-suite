@@ -722,3 +722,19 @@ body { overscroll-behavior-y: none; }
 /* Al marcar texto en la terminal solo se puede seleccionar lo de dentro de ella */
 body.vt-dragging, body.vt-dragging * { user-select: none; -webkit-user-select: none; }
 body.vt-dragging .vt-scroll, body.vt-dragging .vt-scroll * { user-select: text; -webkit-user-select: text; }
+
+/* Barra superior: el desenfoque va en un pseudo-elemento. Con backdrop-filter en la propia barra, los menús «fixed» de dentro
+   (Menú ≡, sincronización, temas) se medían contra la barra y se estiraban como una franja blanca. */
+.hdr-glass {
+  background: transparent !important;
+  -webkit-backdrop-filter: none !important; backdrop-filter: none !important;
+}
+.hdr-glass::before {
+  content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none; border-radius: inherit;
+  background-color: rgb(var(--surface) / var(--glass-a));
+  -webkit-backdrop-filter: blur(14px) saturate(1.4); backdrop-filter: blur(14px) saturate(1.4);
+}
+html[data-liquid="on"] .hdr-glass::before {
+  background: var(--lg-fill), rgb(var(--surface) / .38);
+  -webkit-backdrop-filter: blur(12px) saturate(1.5); backdrop-filter: blur(12px) saturate(1.5);
+}
