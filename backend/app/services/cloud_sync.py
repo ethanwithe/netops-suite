@@ -675,8 +675,14 @@ def _push_users(db, h: httpx.Client, user: models.User, cfg: dict) -> bool:
     return True
 
 
+_av_at = [0.0]
+
+
 def _sync_avatar(db, h: httpx.Client, user: models.User, cfg: dict) -> None:
     """Foto de perfil: la que se cambió aquí sube a la nube; si cambió en la nube, baja. (Antes nunca viajaba.)"""
+    if time.time() - _av_at[0] < REF_EVERY and user.id in cfg.get("avatar_sig", {}):
+        return                                           # como mucho una vez por minuto: no alarga cada ciclo
+    _av_at[0] = time.time()
     try:
         r = _call(h, "GET", "/api/auth/me")
         if r.status_code != 200:
@@ -796,6 +802,7 @@ def repair() -> dict:
 def sync_once(force: bool = False) -> dict:
     if force:
         _ref_at[0] = 0.0
+        _av_at[0] = 0.0
     with _run_lock:          # un solo ciclo a la vez (el automático y el «Sincronizar ahora» esperan su turno)
         return _sync_locked(force)
 
