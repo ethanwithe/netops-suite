@@ -1,5 +1,6 @@
 import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import Spinner from "./Spinner";
+import MainMenu from "./MainMenu";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import WindowEditor from "./WindowEditor";
 import { createWindow, usePhotoWindows, windowRoute } from "../store/photoWindows";
@@ -214,13 +215,7 @@ export default function Layout() {
         </div>
 
         <nav className="flex-1 space-y-0.5 overflow-y-auto px-3 pb-28 lg:pb-3">
-          <div className="side-group">Mi cuenta</div>
-          <NavLink to="/panel" className={({ isActive }) => link(isActive)}>
-            <span><span className="block">Panel</span><span className="block text-[11px] font-normal opacity-60">Mis puntos y clientes</span></span>
-          </NavLink>
-          <NavLink to="/agenda" className={({ isActive }) => link(isActive)}>
-            <span><span className="block">Agenda</span><span className="block text-[11px] font-normal opacity-60">Recordatorios y tareas</span></span>
-          </NavLink>
+          {(can(me, "archivos") || can(me, "escanear")) && <div className="side-group">Documentos</div>}
           {can(me, "archivos") && (
             <NavLink to="/archivos" className={({ isActive }) => link(isActive)}>
               <span><span className="block">Archivos</span><span className="block text-[11px] font-normal opacity-60">Carpetas por año, mes y cliente</span></span>
@@ -230,29 +225,6 @@ export default function Layout() {
             <NavLink to="/escanear" className={({ isActive }) => link(isActive)}>
               <span><span className="block">Escanear documentos</span><span className="block text-[11px] font-normal opacity-60">Actas a PDF con nombre automático</span></span>
             </NavLink>
-          )}
-          <NavLink to="/perfil" className={({ isActive }) => link(isActive)}>
-            <span><span className="block">Mi perfil</span><span className="block text-[11px] font-normal opacity-60">Datos, foto y contraseña</span></span>
-          </NavLink>
-          {me?.role !== "owner" && me?.tenant && (
-            <NavLink to="/contrata" className={({ isActive }) => link(isActive)}><span><span className="block">Mi contrata</span><span className="block text-[11px] font-normal opacity-60">Licencia y guardado de datos</span></span></NavLink>
-          )}
-          {(me?.tenant?.theme?.menu || []).map((m) => (
-            <a key={m.url} href={m.url} target="_blank" rel="noreferrer noopener" className={link(false)}><span className="block">{m.label} ↗</span></a>
-          ))}
-          {me?.role === "owner" && (
-            <NavLink to="/owner" className={({ isActive }) => link(isActive)}><span><span className="block">Panel del dueño</span><span className="block text-[11px] font-normal opacity-60">Contratas y licencias</span></span></NavLink>
-          )}
-          {me?.is_admin && (
-            <>
-              <div className="side-group">Administración</div>
-              <NavLink to="/admin/usuarios" className={({ isActive }) => link(isActive)}><span className="block">Usuarios</span></NavLink>
-              <NavLink to="/admin/clientes" className={({ isActive }) => link(isActive)}><span className="block">Clientes de todos</span></NavLink>
-              <NavLink to="/admin/actividad" className={({ isActive }) => link(isActive)}><span className="block">Actividad</span></NavLink>
-              <NavLink to="/admin/reportes" className={({ isActive }) => link(isActive)}><span className="block">Reportes de Bit</span></NavLink>
-              {me.role === "superadmin" && <NavLink to="/admin/nombres" className={({ isActive }) => link(isActive)}><span className="block">Nombres de la interfaz</span></NavLink>}
-              {me.role === "superadmin" && <NavLink to="/admin/sistema" className={({ isActive }) => link(isActive)}><span className="block">Sistema</span></NavLink>}
-            </>
           )}
           <div className="side-group">Operación</div>
           {can(me, "grafica") && (
@@ -294,7 +266,7 @@ export default function Layout() {
       <div className="relative flex min-w-0 flex-1 flex-col">
         <header className="glass relative z-20 flex shrink-0 items-center gap-3 px-3 py-2" style={{ borderWidth: "0 0 1px", paddingTop: "max(.5rem, env(safe-area-inset-top))" }}>
           <button className="lg rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:border-cyan2-500 hover:bg-slate-50" onClick={toggle} aria-label="Mostrar u ocultar el menú">
-            Menú
+            Módulos
           </button>
           <span className="truncate font-display text-sm font-semibold text-slate-800">{titles[pathname] ?? "NetOps Suite"}</span>
           <div className="flex-1" />
@@ -307,6 +279,7 @@ export default function Layout() {
           )}
           <SyncToggle />
           <ThemeSwitcher />
+          <MainMenu />
           {me && (
             <div className="relative">
               <button type="button" className="flex items-center gap-2 rounded-full p-0.5 pr-2 hover:bg-slate-100/60" onClick={() => setUserMenu(!userMenu)} aria-expanded={userMenu} aria-label="Mi cuenta">

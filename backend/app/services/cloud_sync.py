@@ -634,6 +634,80 @@ def _push_reference(db, h: httpx.Client, user: models.User, cfg: dict) -> bool:
     return pushed
 
 
+def _push_users(db, h: httpx.Client, user: models.User, cfg: dict) -> bool:
+    """Cuentas creadas, cambiadas o eliminadas en el escritorio por un administrador: suben a la nube (la contraseña viaja ya cifrada)."""
+    if user.role not in ("admin", "superadmin"):
+        return False
+    skip = {"avatar", "avatar_type", "token_version", "last_login", "created_at"}
+    q = db.query(models.User).filter(models.User.role != "owner", models.User.id != user.id)
+    if user.tenant_id:
+        q = q.filter(models.User.tenant_id == user.tenant_id)
+    rows = {}
+    for u in q.all():
+        if u.username.find("-local-") > 0 or not u.password_hash:
+            continue
+        d = reference_sync._ser(u, skip)
+        if d.get("password_hash") == "!":
+            d.pop("password_hash")          # copia bajada de la nube: no hay contraseña local que mandar
+        rows[u.id] = d
+    base = cfg.setdefault("userbase", {})
+    cur = {i: hashlib.sha1(json.dumps(d, sort_keys=True, default=str).encode()).hexdigest() for i, d in rows.items()}
+    ups = [rows[i] for i in rows if base.get(i) != cur[i]]
+    dels = [i for i in base if i not in cur]
+    if not ups and not dels:
+        return False
+    for i in range(0, max(len(ups), 1), 40):
+        chunk = ups[i:i + 40]
+        r = _call(h, "POST", "/api/sync/users/push", json={"upserts": chunk, "deletes": dels if i == 0 else []})
+        if r.status_code != 200:
+            _set(error=f"usuarios: {r.status_code} {r.text[:120]}")
+            return False
+    cfg["userbase"] = cur
+    save_cfg(cfg)
+    _ref_at[0] = 0.0
+    return True
+
+
+def _sync_avatar(db, h: httpx.Client, user: models.User, cfg: dict) -> None:
+    """Foto de perfil: la que se cambió aquí sube a la nube; si cambió en la nube, baja. (Antes nunca viajaba.)"""
+    try:
+        r = _call(h, "GET", "/api/auth/me")
+        if r.status_code != 200:
+            return
+        remote = r.json()
+        rlen = int(remote.get("avatar_v") or 0) if remote.get("has_avatar") else 0
+        local = user.avatar or b""
+        sig = hashlib.sha1(local).hexdigest() if local else ""
+        last = cfg.get("avatar_sig", {}).get(user.id)          # {"sig": huella local, "rlen": tamaño en la nube}
+        if (last is not None and last.get("sig") != sig) or (last is None and local and not rlen):   # cambió aquí: sube (o quita)
+            if local:
+                r2 = _call(h, "POST", "/api/auth/avatar", files={"file": ("avatar", local, user.avatar_type or "image/png")})
+            else:
+                r2 = _call(h, "DELETE", "/api/auth/avatar")
+            if r2.status_code == 200:
+                cfg.setdefault("avatar_sig", {})[user.id] = {"sig": sig, "rlen": len(local)}
+                save_cfg(cfg)
+            return
+        if last is None or last.get("rlen") != rlen or (rlen and len(local) != rlen):
+            if rlen:
+                r3 = _call(h, "GET", f"/api/auth/avatar/{user.id}")
+                if r3.status_code == 200 and r3.content:
+                    user.avatar = r3.content
+                    user.avatar_type = (r3.headers.get("content-type") or "image/png").split(";")[0]
+                    db.commit()
+                    sig = hashlib.sha1(user.avatar).hexdigest()
+            elif local and last is not None:
+                user.avatar, user.avatar_type = None, ""
+                db.commit()
+                sig = ""
+            cfg.setdefault("avatar_sig", {})[user.id] = {"sig": sig, "rlen": rlen}
+            save_cfg(cfg)
+    except (Offline, NeedLogin):
+        raise
+    except Exception:  # noqa: BLE001
+        db.rollback()
+
+
 def _pull_reference(db, h: httpx.Client, user: models.User, cfg: dict) -> None:
     """Usuarios, logos, catálogos y ajustes de la nube. Un fallo aquí no frena el resto de la sincronización."""
     try:
@@ -747,6 +821,14 @@ def _sync_locked(force: bool = False) -> dict:
                 except Exception as e:  # noqa: BLE001   (un problema con los catálogos no frena los datos de clientes)
                     db.rollback()
                     _set(error=f"catálogos: {type(e).__name__}: {str(e)[:120]}")
+                try:
+                    _push_users(db, h, user, cfg)
+                except (Offline, NeedLogin):
+                    raise
+                except Exception as e:  # noqa: BLE001
+                    db.rollback()
+                    _set(error=f"usuarios: {type(e).__name__}: {str(e)[:120]}")
+                _sync_avatar(db, h, user, cfg)
                 applied, problems = _push(db, h, user, cfg)
                 got = _pull(db, h, user, cfg)
                 _pull_reference(db, h, user, cfg)

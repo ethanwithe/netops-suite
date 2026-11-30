@@ -489,3 +489,70 @@ def reference_push(p: ReferencePushIn, user: models.User = Depends(current_user)
 def reference(p: ReferenceIn, user: models.User = Depends(current_user), db: Session = Depends(get_db)):
     """Cuentas, logos, iconos, catálogos, diseños y ajustes de la nube (solo lo que cambió). Solo lectura."""
     return {"tables": reference_sync.snapshot(db, user, p.have)}
+
+
+class UsersPushIn(BaseModel):
+    upserts: list[dict] = Field(default_factory=list, max_length=60)
+    deletes: list[str] = Field(default_factory=list, max_length=200)
+
+
+_USER_FIELDS = ("username", "role", "full_name", "email", "phone", "cargo", "active", "valid_from", "valid_until",
+                "daily_start", "daily_end", "permissions", "notes", "must_change_password")
+
+
+@router.post("/users/push")
+def users_push(p: UsersPushIn, actor: models.User = Depends(current_user), db: Session = Depends(get_db)):
+    """Escritorio -> nube: cuentas que un administrador creó, cambió o eliminó en la app de escritorio (solo su contrata)."""
+    if not security.is_admin(actor):
+        raise HTTPException(403, "Solo un administrador puede gestionar usuarios.")
+    import re
+    from app.routers.admin import _USER, _scoped_users, _clean_perms
+    n_up = n_del = skipped = 0
+    for d in p.upserts:
+        uid, uname, role = str(d.get("id") or ""), str(d.get("username") or "").strip().lower(), d.get("role") or "user"
+        if not uid or not _USER.match(uname) or role not in security.ROLES or role == "owner":
+            skipped += 1
+            continue
+        if actor.role not in ("superadmin", "owner") and role != "user":
+            skipped += 1
+            continue
+        row = db.get(models.User, uid)
+        if row:
+            if row.role == "owner" or (actor.role != "owner" and row.tenant_id != actor.tenant_id) or row.id == actor.id:
+                skipped += 1
+                continue
+        clash = db.query(models.User).filter(models.User.username == uname, models.User.id != uid).first()
+        if clash:
+            skipped += 1
+            continue
+        h = str(d.get("password_hash") or "")
+        if not row:
+            if not h.startswith("$") and not h.startswith("pbkdf2") and len(h) < 30:
+                skipped += 1          # una cuenta nueva sin contraseña no serviría para entrar
+                continue
+            row = models.User(id=uid, username=uname, password_hash=h, tenant_id=actor.tenant_id)
+            db.add(row)
+        elif len(h) >= 30:
+            row.password_hash = h
+        for k in _USER_FIELDS:
+            if k in d:
+                v = d[k]
+                setattr(row, k, _clean_perms(v or {}) if k == "permissions" else v)
+        row.username = uname
+        n_up += 1
+    db.flush()
+    for uid in p.deletes:
+        row = db.get(models.User, uid)
+        if not row or row.id == actor.id or row.role == "owner" or (actor.role != "owner" and row.tenant_id != actor.tenant_id):
+            continue
+        if actor.role not in ("superadmin", "owner") and row.role != "user":
+            continue
+        if ca.count_clients(db, row.id, include_deleted=True):
+            row.active = False
+            row.token_version = (row.token_version or 0) + 1
+            continue
+        db.delete(row)
+        n_del += 1
+    db.commit()
+    log_activity(db, actor, "sync_usuarios", f"{n_up} cuentas, {n_del} borradas desde el escritorio")
+    return {"upserts": n_up, "deletes": n_del, "skipped": skipped}

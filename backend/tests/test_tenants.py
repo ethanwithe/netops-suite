@@ -372,3 +372,67 @@ def test_zip_evidencia_sin_la_palabra_editada():
     names = [e[0] for e in entries]
     assert not any("editada" in n.lower() or "sin editar" in n.lower() for n in names)
     assert any(n.endswith("/01 ONT.jpg") for n in names) and any("/Originales/01 ONT.jpg" in n for n in names)
+    assert root == "ENTREGABLES FOTOGRÁFICOS SOT 1 X" and all("/FOTOS LADO CLIENTE/" in n for n in names)
+
+
+def test_usuarios_creados_en_escritorio_suben_a_la_nube(client):
+    """La nube recibe cuentas del escritorio (contraseña ya cifrada), las deja en la contrata del admin y las puede borrar."""
+    from app.services import security
+    uid = uuid.uuid4().hex
+    d = {"id": uid, "username": "tecnico.escritorio", "role": "user", "full_name": "Técnico Escritorio",
+         "password_hash": security.hash_password("clave-segura-1"), "active": True, "permissions": {"escanear": True, "zzz": True}}
+    r = client.post("/api/sync/users/push", json={"upserts": [d], "deletes": []})
+    assert r.status_code == 200, r.text
+    assert r.json()["upserts"] == 1
+    rows = client.get("/api/admin/users").json()
+    u = next(x for x in rows if x["id"] == uid)
+    assert u["full_name"] == "Técnico Escritorio" and "zzz" not in u["raw_permissions"]
+    c2, r2 = _login("tecnico.escritorio", "clave-segura-1")
+    assert r2.status_code == 200, r2.text
+    # un usuario sin contraseña no se crea; un rol alto no pasa si no eres superadmin se valida igual
+    bad = {"id": uuid.uuid4().hex, "username": "sin.clave", "role": "user"}
+    assert client.post("/api/sync/users/push", json={"upserts": [bad], "deletes": []}).json()["skipped"] == 1
+    r = client.post("/api/sync/users/push", json={"upserts": [], "deletes": [uid]})
+    assert r.json()["deletes"] == 1
+    assert all(x["id"] != uid for x in client.get("/api/admin/users").json())
+
+
+def test_vista_previa_word_con_cabecera_y_ppt_con_formato():
+    import io
+    from docx import Document
+    from docx.shared import Inches
+    from pptx import Presentation
+    from pptx.util import Inches as PI
+    from PIL import Image
+    from app.services import file_preview as fp
+    png = io.BytesIO()
+    Image.new("RGB", (80, 30), (200, 20, 20)).save(png, "PNG")
+    png.seek(0)
+    d = Document()
+    hp = d.sections[0].header.paragraphs[0]
+    hp.add_run().add_picture(png, width=Inches(1))
+    hp.add_run(" CABECERA WITLINK")
+    d.sections[0].footer.paragraphs[0].text = "PIE CONFIDENCIAL"
+    d.add_paragraph("Cuerpo")
+    b = io.BytesIO(); d.save(b)
+    h = fp.render("x.docx", b.getvalue())
+    assert "CABECERA WITLINK" in h and "PIE CONFIDENCIAL" in h and "data:image/png" in h and "Cuerpo" in h
+    pr = Presentation()
+    sl = pr.slides.add_slide(pr.slide_layouts[6])
+    sl.shapes.add_textbox(PI(1), PI(1), PI(3), PI(1)).text_frame.text = "Titulo PPT"
+    b = io.BytesIO(); pr.save(b)
+    h = fp.render("x.pptx", b.getvalue())
+    assert "Titulo PPT" in h and "class='slide'" in h and "left:" in h and "calc(var(--k)*" in h
+
+
+def test_foto_de_perfil_viaja_con_la_cuenta(client):
+    """La nube entrega la foto por su URL y /auth/me informa su tamaño (lo que usa el escritorio para sincronizarla)."""
+    import io
+    from PIL import Image
+    b = io.BytesIO(); Image.new("RGB", (20, 20), (0, 100, 200)).save(b, "PNG")
+    r = client.post("/api/auth/avatar", files={"file": ("a.png", b.getvalue(), "image/png")})
+    assert r.status_code == 200 and r.json()["has_avatar"]
+    me = client.get("/api/auth/me").json()
+    assert me["avatar_v"] == len(b.getvalue())
+    g = client.get(f"/api/auth/avatar/{me['id']}")
+    assert g.status_code == 200 and g.content == b.getvalue()

@@ -33,6 +33,8 @@ export default function ScanPage() {
   const [showCfg, setShowCfg] = useState(false);
   const [editing, setEditing] = useState<Page | null>(null);
   const [cam, setCam] = useState(false);
+  const [reviewId, setReviewId] = useState<number | null>(null);
+  const [camMsg, setCamMsg] = useState("");
   const seq = useRef(1);
   const eff = original ? "original" : mode;
 
@@ -62,13 +64,14 @@ export default function ScanPage() {
     } catch { patch(pg.id, { busy: false }); }
   };
   const queue = useRef<Promise<void>>(Promise.resolve());
-  const addFiles = (files: File[]) => {
+  const addFiles = (files: File[]): number[] => {
     const arr: Page[] = files.filter((f) => f.type.startsWith("image/")).map((f) => ({
       id: seq.current++, file: f, url: URL.createObjectURL(f), params: { rot: 0, corners: null, crop: true, modo: eff }, thumb: "", how: "", busy: true,
     }));
-    if (!arr.length) return;
+    if (!arr.length) return [];
     setPages((p) => [...p, ...arr]); setDone(null);
     for (const pg of arr) queue.current = queue.current.then(() => process(pg, pg.params, true));   // una por una
+    return arr.map((x) => x.id);
   };
   const move = (i: number, d: number) => setPages((p) => { const a = [...p]; const j = i + d; if (j < 0 || j >= a.length) return p; [a[i], a[j]] = [a[j], a[i]]; return a; });
   const remove = (id: number) => setPages((p) => { const x = p.find((q) => q.id === id); if (x) { URL.revokeObjectURL(x.url); if (x.thumb) URL.revokeObjectURL(x.thumb); } return p.filter((q) => q.id !== id); });
@@ -108,12 +111,16 @@ export default function ScanPage() {
       if (prefs && (tpl !== prefs.template || formato !== prefs.formato || (!original && mode !== prefs.mode))) await savePrefs({ template: tpl, mode, formato });
       const r = await api.post<Saved>("/scan/save", fd, { timeout: 180000 });
       setDone(r.data);
+      if (cam) { setCamMsg(`Guardado en la carpeta del cliente (${r.data.pages} hoja${r.data.pages === 1 ? "" : "s"})`); window.setTimeout(() => { setCam(false); setCamMsg(""); }, 1200); }
+      setReviewId(null);
       pages.forEach((p) => { URL.revokeObjectURL(p.url); if (p.thumb) URL.revokeObjectURL(p.thumb); });
       setPages([]);
     } catch (e) { setErr(apiErrorMessage(e, "No se pudo guardar el escaneo.")); } finally { setBusy(false); }
   };
 
   if (!prefs) return <div className="card text-sm">{err || <span className="inline-flex items-center gap-2"><Spinner />Cargando…</span>}</div>;
+  const rv = reviewId != null ? pages.find((p) => p.id === reviewId) : undefined;
+  const hint = !tipo ? "Elige el tipo de documento antes de guardar" : !(sot.trim() || cliente.trim()) ? "Para guardar falta el cliente o la SOT: toca «Otra hoja» y complétalo al salir" : "";
   const lastThumb = [...pages].reverse().find((p) => p.thumb)?.thumb;
   return (
     <div className="space-y-2 pb-16">
@@ -211,7 +218,18 @@ export default function ScanPage() {
         {err && <span className="truncate text-xs text-red-600">{err}</span>}
       </div>
 
-      {cam && <ScanCamera count={pages.length} lastThumb={lastThumb} onCapture={(f) => addFiles([f])} onClose={() => setCam(false)} />}
+      {cam && (
+        <ScanCamera
+          count={pages.length} lastThumb={lastThumb}
+          review={rv ? { thumb: rv.thumb, busy: rv.busy, index: pages.indexOf(rv) + 1, filename: `${name || "hoja"}-${pages.indexOf(rv) + 1}.jpg`, canSave, saving: busy, hint, savedMsg: camMsg } : null}
+          onCapture={(f) => { const ids = addFiles([f]); if (ids[0] != null) setReviewId(ids[0]); }}
+          onClose={() => { setCam(false); setReviewId(null); }}
+          onRepeat={() => { if (rv) remove(rv.id); setReviewId(null); }}
+          onDelete={() => { if (rv) remove(rv.id); setReviewId(null); if (pages.length <= 1) setCam(false); }}
+          onNext={() => setReviewId(null)}
+          onSave={() => void save()}
+        />
+      )}
       {editing && <ScanEditor file={editing.file} initial={editing.params} onClose={() => setEditing(null)} onApply={(pr) => { const pg = editing; setEditing(null); queue.current = queue.current.then(() => process(pg, pr, false)); }} />}
     </div>
   );
