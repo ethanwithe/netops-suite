@@ -457,3 +457,24 @@ def test_cuenta_dueno_se_crea_aunque_el_nombre_ya_exista(client):
         assert new and new.tenant_id is None and new.username != name and new.username.startswith("franklin")
     finally:
         db.close()
+
+
+def test_dueno_herramientas_extra(client):
+    """Anuncio global, actividad de todas las contratas, desactivar usuarios y cerrar sesiones desde el panel del dueño."""
+    o = _owner(client)
+    n = "Extra " + uuid.uuid4().hex[:6]
+    t = o.post("/api/owner/tenants", json={"name": n, "admin_username": "adm." + uuid.uuid4().hex[:6], "admin_password": "clave-larga-1"}).json()
+    tid = t["id"]
+    r = o.put("/api/owner/announcement", json={"text": "Mantenimiento esta noche", "level": "warn"})
+    assert r.status_code == 200 and r.json()["active"]
+    assert client.get("/api/announcement").json()["text"] == "Mantenimiento esta noche"
+    assert o.put("/api/owner/announcement", json={"text": ""}).json()["active"] is False
+    u = o.get(f"/api/owner/tenants/{tid}/users").json()[0]
+    assert o.post(f"/api/owner/tenants/{tid}/users/{u['id']}/active", json={"active": False}).json()["active"] is False
+    assert o.post(f"/api/owner/tenants/{tid}/users/{u['id']}/active", json={"active": True}).json()["active"] is True
+    assert o.post(f"/api/owner/tenants/{tid}/users/{u['id']}/logout").json()["ok"]
+    assert o.post(f"/api/owner/tenants/{tid}/logout-all").json()["users"] == 1
+    acts = o.get("/api/owner/activity", params={"q": "anuncio"}).json()
+    assert any("anuncio" in a["action"] for a in acts)
+    assert o.get("/api/owner/activity", params={"tenant": tid}).status_code == 200
+    assert client.get("/api/owner/activity").status_code == 403
