@@ -634,6 +634,14 @@ def _push_reference(db, h: httpx.Client, user: models.User, cfg: dict) -> bool:
     return pushed
 
 
+def _save_key(cfg: dict, key: str, value: Any) -> None:
+    """Guarda solo una clave sobre la configuración vigente: un ciclo en curso no debe pisar cambios hechos mientras tanto (p. ej. pausar)."""
+    cfg[key] = value
+    cur = load_cfg()
+    cur[key] = value
+    save_cfg(cur)
+
+
 def _push_users(db, h: httpx.Client, user: models.User, cfg: dict) -> bool:
     """Cuentas creadas, cambiadas o eliminadas en el escritorio por un administrador: suben a la nube (la contraseña viaja ya cifrada)."""
     if user.role not in ("admin", "superadmin"):
@@ -662,8 +670,7 @@ def _push_users(db, h: httpx.Client, user: models.User, cfg: dict) -> bool:
         if r.status_code != 200:
             _set(error=f"usuarios: {r.status_code} {r.text[:120]}")
             return False
-    cfg["userbase"] = cur
-    save_cfg(cfg)
+    _save_key(cfg, "userbase", cur)
     _ref_at[0] = 0.0
     return True
 
@@ -685,8 +692,7 @@ def _sync_avatar(db, h: httpx.Client, user: models.User, cfg: dict) -> None:
             else:
                 r2 = _call(h, "DELETE", "/api/auth/avatar")
             if r2.status_code == 200:
-                cfg.setdefault("avatar_sig", {})[user.id] = {"sig": sig, "rlen": len(local)}
-                save_cfg(cfg)
+                _save_key(cfg, "avatar_sig", {**cfg.get("avatar_sig", {}), user.id: {"sig": sig, "rlen": len(local)}})
             return
         if last is None or last.get("rlen") != rlen or (rlen and len(local) != rlen):
             if rlen:
@@ -700,8 +706,7 @@ def _sync_avatar(db, h: httpx.Client, user: models.User, cfg: dict) -> None:
                 user.avatar, user.avatar_type = None, ""
                 db.commit()
                 sig = ""
-            cfg.setdefault("avatar_sig", {})[user.id] = {"sig": sig, "rlen": rlen}
-            save_cfg(cfg)
+            _save_key(cfg, "avatar_sig", {**cfg.get("avatar_sig", {}), user.id: {"sig": sig, "rlen": rlen}})
     except (Offline, NeedLogin):
         raise
     except Exception:  # noqa: BLE001
