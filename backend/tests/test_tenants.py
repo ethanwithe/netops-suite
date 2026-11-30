@@ -478,18 +478,3 @@ def test_dueno_herramientas_extra(client):
     assert any("anuncio" in a["action"] for a in acts)
     assert o.get("/api/owner/activity", params={"tenant": tid}).status_code == 200
     assert client.get("/api/owner/activity").status_code == 403
-
-
-def test_vista_previa_office_como_pdf_si_hay_libreoffice():
-    import io
-    import pytest
-    from docx import Document
-    from app.services import file_preview as fp
-    if not fp.office_available():
-        pytest.skip("sin LibreOffice: se usa la vista HTML")
-    d = Document()
-    d.sections[0].header.paragraphs[0].text = "CABECERA"
-    b = io.BytesIO(); d.save(b)
-    pdf = fp.office_pdf("x.docx", b.getvalue())
-    assert pdf and pdf.startswith(b"%PDF")
-    assert fp.office_pdf("x.png", b"123") is None

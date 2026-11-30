@@ -6,16 +6,10 @@ sin descargarlo y sin programas externos. Es una vista de lectura: para editar s
 import base64
 import csv
 import html
-import hashlib
 import io
 import re
-import shutil
-import subprocess
-import tempfile
-import threading
 import zipfile
-from pathlib import Path
-from typing import List, Optional
+from typing import List
 
 MAX_BYTES = 40 * 1024 * 1024
 MAX_ROWS, MAX_COLS = 400, 40
@@ -427,47 +421,6 @@ def looks_text(data: bytes) -> bool:
         return True
     except UnicodeDecodeError:
         return False
-
-
-OFFICE_EXT = {"docx", "doc", "odt", "rtf", "pptx", "ppt", "odp", "xlsx", "xls", "ods"}
-_lo_lock = threading.Lock()
-
-
-def office_available() -> bool:
-    return bool(shutil.which("soffice") or shutil.which("libreoffice"))
-
-
-def office_pdf(name: str, data: bytes) -> Optional[bytes]:
-    """Word/PowerPoint/Excel -> PDF con LibreOffice: se ve idéntico al original (cabeceras, logos, diseños). None si no hay LibreOffice."""
-    exe = shutil.which("soffice") or shutil.which("libreoffice")
-    ext = name.lower().rsplit(".", 1)[-1] if "." in name else ""
-    if not exe or ext not in OFFICE_EXT or len(data) > MAX_BYTES:
-        return None
-    key = hashlib.sha1(data).hexdigest() + "." + ext
-    cache = Path(tempfile.gettempdir()) / "netops-preview"
-    cache.mkdir(parents=True, exist_ok=True)
-    out = cache / (key + ".pdf")
-    if out.is_file() and out.stat().st_size > 0:
-        return out.read_bytes()
-    with _lo_lock:                       # una sola conversión a la vez (LibreOffice comparte su perfil)
-        if out.is_file() and out.stat().st_size > 0:
-            return out.read_bytes()
-        work = Path(tempfile.mkdtemp(prefix="lo-", dir=str(cache)))
-        try:
-            src = work / ("doc." + ext)
-            src.write_bytes(data)
-            subprocess.run([exe, "--headless", "--norestore", "--nolockcheck", f"-env:UserInstallation=file://{cache}/profile",
-                            "--convert-to", "pdf", "--outdir", str(work), str(src)],
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120, check=False)
-            pdf = work / "doc.pdf"
-            if pdf.is_file() and pdf.stat().st_size > 0:
-                out.write_bytes(pdf.read_bytes())
-                return out.read_bytes()
-        except (subprocess.SubprocessError, OSError):
-            return None
-        finally:
-            shutil.rmtree(work, ignore_errors=True)
-    return None
 
 
 def render(name: str, data: bytes) -> str:

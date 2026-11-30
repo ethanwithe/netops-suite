@@ -1,5 +1,6 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { api, apiErrorMessage } from "../api/client";
+import OfficeView from "../components/OfficeView";
 import Spinner from "../components/Spinner";
 import { listClients } from "../store/clients";
 import type { ClientRecord } from "../store/clients";
@@ -13,6 +14,10 @@ interface Listing { crumbs: Crumb[]; folders: Folder[]; files: DFile[]; level: s
 const KIND: Record<string, string> = { escaneo: "Escaneo", foto: "Foto", datos: "Datos", carpeta: "ZIP", grafica: "Gráfica", checklist: "CheckList", fotografico: "Reporte fotográfico" };
 const ext = (n: string) => (n.split(".").pop() || "").toLowerCase();
 const isImg = (f: DFile) => ["jpg", "jpeg", "png", "webp", "gif", "bmp"].includes(ext(f.name)) || f.kind === "foto";
+const officeKind = (f: DFile): "docx" | "pptx" | null => {
+  const e = ext(f.name) || (f.url.match(/fmt=(\w+)/)?.[1] ?? "");
+  return e === "docx" || e === "pptx" ? e : null;
+};
 const isPdf = (f: DFile) => ext(f.name) === "pdf";
 const icon = (f: DFile) => (isPdf(f) ? "📕" : ["doc", "docx"].includes(ext(f.name)) || f.url.includes("fmt=docx") ? "📘" : ["xls", "xlsx"].includes(ext(f.name)) || f.url.includes("fmt=xlsx") ? "📗" : ["ppt", "pptx"].includes(ext(f.name)) ? "📙" : ext(f.name) === "zip" ? "🗜️" : f.kind === "datos" ? "📝" : "📄");
 /** Página de lectura (Word, Excel, PowerPoint, ZIP, texto…) para cualquier archivo que no sea imagen ni PDF. */
@@ -233,7 +238,9 @@ function Viewer({ f, list, onOpen, onClose, onDownload }: { f: DFile; list: DFil
       <div className="relative flex min-h-0 flex-1 items-center justify-center p-2" onClick={(e) => e.stopPropagation()}>
         {isImg(f) && <img src={inl(f)} alt={f.name} className="max-h-full max-w-full object-contain" />}
         {isPdf(f) && <iframe src={inl(f)} title={f.name} className="h-full w-full max-w-4xl rounded bg-white" />}
-        {!isImg(f) && !isPdf(f) && <iframe src={previewUrl(f)} title={f.name} className="h-full w-full max-w-4xl rounded bg-white" />}
+        {!isImg(f) && !isPdf(f) && (officeKind(f)
+          ? <OfficeView key={f.url} url={f.url} kind={officeKind(f)!} name={f.name} fallback={previewUrl(f)} />
+          : <iframe src={previewUrl(f)} title={f.name} sandbox="" className="h-full w-full max-w-4xl rounded bg-white" />)}
         {idx > 0 && <button className="absolute left-2 top-1/2 -translate-y-1/2 rounded-full bg-white/20 px-3 py-2 text-2xl text-white" onClick={() => onOpen(list[idx - 1])} aria-label="Anterior">‹</button>}
         {idx >= 0 && idx < list.length - 1 && <button className="absolute right-2 top-1/2 -translate-y-1/2 rounded-full bg-white/20 px-3 py-2 text-2xl text-white" onClick={() => onOpen(list[idx + 1])} aria-label="Siguiente">›</button>}
       </div>

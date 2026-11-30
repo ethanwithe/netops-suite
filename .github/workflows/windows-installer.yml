@@ -16,7 +16,7 @@ jobs:
       - name: "Interfaz (modo escritorio, sin Pyodide)"
         shell: bash
         env: { VITE_DESKTOP: "1" }
-        run: cd frontend && npm ci && npm run build
+        run: cd frontend && npm install --no-audit --no-fund && npm run build
 
       - name: "Servidor local (PyInstaller)"
         shell: bash
