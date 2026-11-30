@@ -159,6 +159,27 @@ def _ensure_columns() -> None:
                     conn.execute(text(f"ALTER TABLE {tbl} ADD COLUMN version INTEGER NOT NULL DEFAULT 1"))
 
 
+def _ensure_owner(db) -> None:
+    """Cuenta del dueño de la app (sin contrata). Si el nombre ya lo usa otra cuenta, se crea con otro nombre y se avisa en el registro."""
+    import secrets
+    if db.query(models.User).filter(models.User.role == "owner").first():
+        return
+    name = os.getenv("OWNER_USER", "franklin").strip().lower() or "franklin"
+    taken = db.query(models.User).filter(models.User.username == name).first()
+    if taken:
+        for cand in (f"{name}.dueno", f"{name}.owner", f"{name}.{secrets.token_hex(2)}"):
+            if not db.query(models.User).filter(models.User.username == cand).first():
+                print(f"[netops] El usuario '{name}' ya existe como {taken.role}; la cuenta del dueño se crea como '{cand}'.", flush=True)
+                name = cand
+                break
+    pw = os.getenv("OWNER_PASSWORD", "") or secrets.token_urlsafe(9)
+    db.add(models.User(username=name, password_hash=security.hash_password(pw), role="owner",
+                       full_name="Dueño de la aplicación", must_change_password=True))
+    db.commit()
+    # Clave temporal: se muestra una sola vez en el registro del servidor y obliga a cambiarla al entrar
+    print(f"[netops] Cuenta dueño creada: usuario '{name}'" + ("" if os.getenv("OWNER_PASSWORD") else f", clave temporal: {pw}"), flush=True)
+
+
 def _ensure_users_and_migrate(db) -> None:
     """Primer arranque con usuarios: crea el superadmin inicial y asigna a él lo que ya existía."""
     root = db.query(models.User).filter(models.User.role == "superadmin").order_by(models.User.created_at).first()
@@ -175,16 +196,7 @@ def _ensure_users_and_migrate(db) -> None:
     for u in db.query(models.User).filter(models.User.tenant_id.is_(None), models.User.role != "owner").all():
         u.tenant_id = base.id
     db.commit()
-    if not db.query(models.User).filter(models.User.role == "owner").first():
-        import secrets
-        name = os.getenv("OWNER_USER", "franklin").strip().lower() or "franklin"
-        pw = os.getenv("OWNER_PASSWORD", "") or secrets.token_urlsafe(9)
-        if not db.query(models.User).filter(models.User.username == name).first():
-            db.add(models.User(username=name, password_hash=security.hash_password(pw), role="owner",
-                               full_name="Dueño de la aplicación", must_change_password=True))
-            db.commit()
-            # Clave temporal: se muestra una sola vez en el registro del servidor y obliga a cambiarla al entrar
-            print(f"[netops] Cuenta dueño creada: usuario '{name}'" + ("" if os.getenv("OWNER_PASSWORD") else f", clave temporal: {pw}"), flush=True)
+    _ensure_owner(db)
     # Clientes anteriores a los usuarios -> son del superadmin
     for c in db.query(models.Client).filter(models.Client.owner_id.is_(None)).all():
         c.owner_id = root.id
