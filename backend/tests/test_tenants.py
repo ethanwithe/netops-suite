@@ -436,3 +436,24 @@ def test_foto_de_perfil_viaja_con_la_cuenta(client):
     assert me["avatar_v"] == len(b.getvalue())
     g = client.get(f"/api/auth/avatar/{me['id']}")
     assert g.status_code == 200 and g.content == b.getvalue()
+
+
+def test_cuenta_dueno_se_crea_aunque_el_nombre_ya_exista(client):
+    from app import models
+    from app.database import SessionLocal
+    from app.main import _ensure_owner
+    db = SessionLocal()
+    try:
+        o = db.query(models.User).filter(models.User.role == "owner").first()
+        if o:
+            db.delete(o)
+            db.commit()
+        name = "franklin"
+        if not db.query(models.User).filter(models.User.username == name).first():
+            db.add(models.User(username=name, password_hash="x", role="user"))
+            db.commit()
+        _ensure_owner(db)
+        new = db.query(models.User).filter(models.User.role == "owner").first()
+        assert new and new.tenant_id is None and new.username != name and new.username.startswith("franklin")
+    finally:
+        db.close()
