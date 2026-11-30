@@ -1,0 +1,18 @@
+{
+ "version": "0.26.4",
+ "packages": [
+  "pillow",
+  "lxml",
+  "micropip",
+  "packaging",
+  "typing-extensions"
+ ],
+ "wheels": [
+  "reportlab-4.2.5-py3-none-any.whl",
+  "chardet-5.2.0-py3-none-any.whl",
+  "python_pptx-1.0.2-py3-none-any.whl",
+  "XlsxWriter-3.2.0-py3-none-any.whl",
+  "python_docx-1.1.2-py3-none-any.whl",
+  "pypdf-5.9.0-py3-none-any.whl"
+ ]
+}
