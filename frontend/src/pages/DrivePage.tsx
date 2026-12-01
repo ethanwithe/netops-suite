@@ -1,7 +1,9 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import { api, apiErrorMessage } from "../api/client";
 import OfficeView from "../components/OfficeView";
 import Spinner from "../components/Spinner";
+import { can, useAuth } from "../store/auth";
 import { listClients } from "../store/clients";
 import type { ClientRecord } from "../store/clients";
 import { saveFile } from "../utils/saveFile";
@@ -31,7 +33,9 @@ const lsGet = (k: string, d: string) => { try { return localStorage.getItem(k) |
 
 /** Archivos: carpetas por año > mes > cliente (admin: año > usuario > mes > cliente). Lista o iconos, vista previa, mover y borrar. */
 export default function DrivePage() {
-  const [path, setPath] = useState("");
+  const [sp] = useSearchParams();
+  const { me } = useAuth();
+  const [path, setPath] = useState(sp.get("path") || "");      // al subir un escaneo se llega directo a su carpeta
   const [q, setQ] = useState(""); const [qs, setQs] = useState("");
   const [versions, setVersions] = useState(false);
   const [data, setData] = useState<Listing | null>(null);
@@ -84,6 +88,11 @@ export default function DrivePage() {
 
   return (
     <div className="space-y-2">
+      {can(me, "escanear") && (
+        <Link to="/escanear" aria-label="Escanear documentos" title="Escanear documentos" className="fixed bottom-5 right-5 z-40 flex h-14 w-14 items-center justify-center rounded-full bg-brand-600 text-white shadow-lg active:scale-95" style={{ marginBottom: "env(safe-area-inset-bottom)" }}>
+          <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M7 12h10" /></svg>
+        </Link>
+      )}
       <div className="flex flex-wrap items-center gap-1.5">
         <input className="input !py-1.5 min-w-0 flex-1 sm:max-w-sm" placeholder="Buscar SOT, CID, cliente o archivo…" value={q} onChange={(e) => setQ(e.target.value)} />
         <span className="inline-flex overflow-hidden rounded border border-slate-300 text-xs">

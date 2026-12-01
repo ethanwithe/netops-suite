@@ -4,7 +4,7 @@ import { listClients } from "../store/clients";
 import type { ClientRecord } from "../store/clients";
 
 /** Elige un cliente guardado (por SOT o nombre) para rellenar los datos de la ventana. */
-export default function ClientPicker({ onPick }: { onPick: (c: ClientRecord) => void }) {
+export default function ClientPicker({ onPick, label, className }: { onPick: (c: ClientRecord) => void; label?: string; className?: string }) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
   const [rows, setRows] = useState<ClientRecord[]>([]);
@@ -45,9 +45,9 @@ export default function ClientPicker({ onPick }: { onPick: (c: ClientRecord) => 
   }, [open, q, tick]);
 
   return (
-    <div className="relative">
-      <button ref={btn} type="button" className="btn-secondary text-xs" onClick={() => setOpen(!open)}>
-        Elegir cliente guardado
+    <div className={`relative ${className ? "w-full" : ""}`}>
+      <button ref={btn} type="button" className={className || "btn-secondary text-xs"} onClick={() => setOpen(!open)}>
+        {label || "Elegir cliente guardado"}
       </button>
       {open && pos && (
         <div className="fixed z-[80] w-[min(92vw,26rem)] overflow-hidden rounded-lg border border-slate-200 bg-white p-2 shadow-lg dark:border-slate-700 dark:bg-slate-900"

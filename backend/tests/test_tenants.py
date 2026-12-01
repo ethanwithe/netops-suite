@@ -209,6 +209,13 @@ def test_archivos_carpetas_zip_y_datos(client):
     r = client.post("/api/scan/save", data={"tipo": "Acta de retiro", "sot": "7770001", "cliente": "Cliente Drive", "cid": "CID55"},
                     files=[("files", ("a.jpg", buf.getvalue(), "image/jpeg"))])
     assert r.status_code == 200, r.text
+    assert client.get("/api/drive/list", params={"path": r.json()["path"]}).json()["crumbs"][-1]["name"] == "Archivos escaneados"   # la respuesta lleva la ruta de la carpeta
+    r2 = client.post("/api/scan/save", data={"tipo": "Acta", "sot": "7770001", "cliente": "Cliente Drive", "nombre": "Mi acta/final", "carpeta": "Actas firmadas"},
+                     files=[("files", ("a.jpg", buf.getvalue(), "image/jpeg"))])
+    assert r2.status_code == 200, r2.text
+    assert r2.json()["files"][0]["filename"] == "Mi acta-final.pdf"                  # nombre propio, sin caracteres prohibidos
+    own = client.get("/api/drive/list", params={"path": r2.json()["path"]}).json()   # carpeta propia dentro del cliente
+    assert own["crumbs"][-1]["name"] == "Actas firmadas" and own["files"][0]["filename" if "filename" in own["files"][0] else "name"] == "Mi acta-final.pdf"
     y = str(dt.date.today().year)
     root = client.get("/api/drive/list").json()
     assert root["level"] == "y" and any(f["name"] == y for f in root["folders"])      # superadmin: año > usuario > mes > cliente
@@ -221,9 +228,9 @@ def test_archivos_carpetas_zip_y_datos(client):
     mine = [f for f in cls["folders"] if f["name"] == "SOT 7770001 CID CID55 CLIENTE DRIVE"]
     assert mine
     inside = client.get("/api/drive/list", params={"path": mine[0]["path"]}).json()
-    assert inside["level"] == "files" and [f["name"] for f in inside["folders"]] == ["Escaneos"]       # los escaneos van en su carpeta
-    esc = client.get("/api/drive/list", params={"path": inside["folders"][0]["path"]}).json()
-    assert any(f["kind"] == "escaneo" for f in esc["files"]) and esc["crumbs"][-1]["name"] == "Escaneos"
+    assert inside["level"] == "files" and sorted(f["name"] for f in inside["folders"]) == ["Actas firmadas", "Archivos escaneados"]       # los escaneos van en su carpeta
+    esc = client.get("/api/drive/list", params={"path": next(f["path"] for f in inside["folders"] if f["name"] == "Archivos escaneados")}).json()
+    assert any(f["kind"] == "escaneo" for f in esc["files"]) and esc["crumbs"][-1]["name"] == "Archivos escaneados"
     pdf = esc["files"][0]
     assert client.get(pdf["url"], params={"inline": "true"}).headers["content-disposition"].startswith("inline")
     assert [d["k"] for d in inside["datos"]][:4] == ["SOT", "CID", "Cliente", "Fecha"]

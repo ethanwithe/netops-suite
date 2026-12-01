@@ -6,6 +6,7 @@ es opcional) y guarda el escaneo como PDF o imágenes en la carpeta del cliente.
 import datetime as dt
 import io
 import json
+import re
 from typing import List
 from urllib.parse import quote
 
@@ -22,6 +23,7 @@ from app.database import get_db
 from app.routers.clients import _add_reporte, _find, _mine_or_restore, _new_client, norm_sot
 from app.services import client_access as ca
 from app.services import filestore, scan_docs
+from app.services.drive import scan_group
 
 router = APIRouter(prefix="/api/scan", tags=["scan"])
 MAX_PAGES = 40
@@ -131,7 +133,7 @@ def _client_for(db: Session, user: models.User, request: Request, sot: str, clie
 
 @router.post("/save")
 async def save_scan(request: Request, tipo: str = Form(...), sot: str = Form(""), cliente: str = Form(""), cid: str = Form(""),
-                    proyecto: str = Form(""), formato: str = Form(""), modo: str = Form(""), params: str = Form(""),
+                    proyecto: str = Form(""), formato: str = Form(""), modo: str = Form(""), params: str = Form(""), carpeta: str = Form(""), nombre: str = Form(""),
                     files: List[UploadFile] = File(...), user: models.User = Depends(current_user), db: Session = Depends(get_db)):
     if not tipo.strip():
         raise HTTPException(400, "Elige el tipo de documento.")
@@ -173,9 +175,11 @@ async def save_scan(request: Request, tipo: str = Form(...), sot: str = Form("")
     hows = [r[1] for r in results]
 
     row = _client_for(db, user, request, sot, cliente, cid, proyecto)
-    base = scan_docs.build_name(prefs["template"], {"tipo": tipo, "sot": norm_sot(sot), "cid": row.cid or cid,
-                                                    "cliente": row.nombre or cliente, "proyecto": row.proy or proyecto,
-                                                    "fecha": dt.date.today().isoformat()})
+    carpeta = carpeta.strip()[:60]
+    custom = re.sub(r'[\\/:*?"<>|]+', "-", nombre).strip(" .")[:120]
+    base = custom or scan_docs.build_name(prefs["template"], {"tipo": tipo, "sot": norm_sot(sot), "cid": row.cid or cid,
+                                                             "cliente": row.nombre or cliente, "proyecto": row.proy or proyecto,
+                                                             "fecha": dt.date.today().isoformat()})
     outs = []   # (filename, bytes)
     if fmt == "pdf":
         outs.append((base + ".pdf", scan_docs.build_pdf(pages)))
@@ -200,9 +204,11 @@ async def save_scan(request: Request, tipo: str = Form(...), sot: str = Form("")
         path.write_bytes(data)
         filestore.save_output(path, False)
         url = f"/api/files/outputs/{quote(name)}"
-        _add_reporte(row, user, {"tipo": "escaneo", "nombre": tipo.strip(), "filename": name, "url": url})
+        _add_reporte(row, user, {"tipo": "escaneo", "nombre": tipo.strip(), "filename": name, "url": url, **({"carpeta": carpeta} if carpeta else {})})
         saved.append({"filename": name, "url": url, "bytes": len(data)})
     log_activity(db, user, "documento_escaneado", f"{tipo} · SOT {norm_sot(sot) or '-'} · {len(pages)} hoja(s)", row.id)
     db.commit()
     db.refresh(row)
-    return {"files": saved, "client": ca.client_out(db, row, user.id), "pages": len(pages), "crops": hows}
+    from app.routers.drive import client_path
+    grp = scan_group({"carpeta": carpeta})
+    return {"files": saved, "client": ca.client_out(db, row, user.id), "pages": len(pages), "crops": hows, "path": client_path(db, user, row, grp)}

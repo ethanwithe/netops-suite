@@ -67,6 +67,13 @@ def clients_in_scope(db: Session, actor: models.User) -> List[Tuple[models.Clien
     return [(c, shares[c.id]) for c in rows]
 
 
+def scan_group(r: dict) -> str:
+    """Carpeta de un escaneo: «escaneos» (Archivos escaneados) o una propia, con clave esc-<nombre>."""
+    nm = (r.get("carpeta") or "").strip()
+    slug = re.sub(r"[^a-z0-9]+", "-", _norm(nm)).strip("-")[:30] if nm else ""
+    return f"esc-{slug}" if slug and slug != "archivos-escaneados" else "escaneos"
+
+
 def client_files(db: Session, c: models.Client, versions: bool = False) -> List[dict]:
     """Archivos de la carpeta de un cliente: reportes, escaneos, ZIP, fotos y el archivo de datos."""
     out = []
@@ -81,7 +88,7 @@ def client_files(db: Session, c: models.Client, versions: bool = False) -> List[
             continue
         d = {"name": fn, "label": r.get("nombre") or fn, "kind": r.get("tipo") or "reporte", "url": r.get("url") or "",
              "at": r.get("generado", ""), "by": r.get("por", ""), "source": "output",
-             "group": "escaneos" if r.get("tipo") == "escaneo" else "", "client_id": c.id}
+             "group": scan_group(r) if r.get("tipo") == "escaneo" else "", "folder": r.get("carpeta") or "", "client_id": c.id}
         if versions and fn in older:
             d["older"] = [{"name": o["filename"], "label": o.get("nombre", ""), "url": o.get("url", ""), "at": o.get("generado", "")} for o in older[fn]]
         elif fn in older:

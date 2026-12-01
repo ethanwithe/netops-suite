@@ -1,190 +1,172 @@
 import { useEffect, useRef, useState } from "react";
 import { detectLive } from "../utils/scanImage";
 import type { Corners } from "../utils/scanImage";
-import { FILTERS } from "../utils/docScan";
 
-/** Cámara en vivo: marca la hoja mientras apuntas y la captura sola cuando se queda quieta (o con el botón). */
-export interface ScanReview {
-  thumb: string; busy: boolean; index: number; total: number; filename: string;
-  canSave: boolean; saving: boolean; hint: string; savedMsg: string; modo?: string;
-}
+export interface Thumb { id: number; src: string }
 
-export default function ScanCamera({ count, lastThumb, review, onCapture, onClose, onRepeat, onDelete, onNext, onSave, onView, onPrevPage, onNextPage, onMode, onRotate }: {
-  count: number; lastThumb?: string; review: ScanReview | null; onCapture: (f: File) => void; onClose: () => void;
-  onRepeat: () => void; onDelete: () => void; onNext: () => void; onSave: () => void; onView: () => void; onPrevPage: () => void; onNextPage: () => void; onMode?: (m: string) => void; onRotate?: () => void;
+const Ic = ({ d, fill = false, size = 22 }: { d: string; fill?: boolean; size?: number }) => (
+  <svg viewBox="0 0 24 24" width={size} height={size} fill={fill ? "currentColor" : "none"} stroke="currentColor" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round"><path d={d} /></svg>
+);
+
+/**
+ * Cámara del escáner (como la de Drive): abre directo, marca la hoja con un contorno animado y dispara sola cuando
+ * la hoja está quieta. Abajo: cargar imágenes de la galería, disparador y las hojas ya escaneadas en miniatura.
+ */
+export default function ScanCamera({ pages, replacing, onCapture, onPick, onClose, onOpen, onDone }: {
+  pages: Thumb[]; replacing: number | null; onCapture: (f: File) => void; onPick: (files: File[]) => void;
+  onClose: () => void; onOpen: (id: number) => void; onDone: () => void;
 }) {
   const video = useRef<HTMLVideoElement>(null);
+  const poly = useRef<SVGPolygonElement>(null);
   const stream = useRef<MediaStream | null>(null);
-  const [corners, setCorners] = useState<Corners | null>(null);
+  const target = useRef<Corners | null>(null);          // lo último que detectó el worker
+  const cur = useRef<Corners | null>(null);              // lo que se dibuja (se acerca suavemente al objetivo)
+  const stable = useRef(0);
+  const prev = useRef<Corners | null>(null);
+  const cooling = useRef(Date.now() + 1200);
+  const busy = useRef(false);
+  const canvas = useRef<HTMLCanvasElement | null>(null);
   const [err, setErr] = useState("");
   const [auto, setAuto] = useState(true);
   const [flash, setFlash] = useState(false);
   const [torch, setTorch] = useState(false);
-  const stable = useRef(0);
-  const prev = useRef<Corners | null>(null);
-  const cooling = useRef(0);
-  const busy = useRef(false);
   const [torchOk, setTorchOk] = useState(true);
-  const autoRef = useRef(auto);
-  autoRef.current = auto;
-  const reviewing = useRef(false);
-  reviewing.current = !!review;
-  useEffect(() => { if (!review) { stable.current = 0; prev.current = null; cooling.current = Date.now() + 1500; } }, [!!review]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [hint, setHint] = useState("Apunta a la hoja");
+  const [ready, setReady] = useState(false);
+  const autoRef = useRef(auto); autoRef.current = auto;
+  const file = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     let alive = true;
-    navigator.mediaDevices?.getUserMedia({ video: { facingMode: { ideal: "environment" }, width: { ideal: 4096 }, height: { ideal: 3072 } }, audio: false })
-      .then((s) => { if (!alive) { s.getTracks().forEach((t) => t.stop()); return; } stream.current = s;
-        try { const caps = s.getVideoTracks()[0]?.getCapabilities?.() as (MediaTrackCapabilities & { torch?: boolean }) | undefined; if (caps && caps.torch === false) setTorchOk(false); } catch { /* sin datos */ }
-        if (video.current) { video.current.srcObject = s; void video.current.play(); } })
-      .catch(() => setErr("No se pudo abrir la cámara. Usa «Subir imágenes» o «Foto del teléfono»."));
+    navigator.mediaDevices?.getUserMedia({ video: { facingMode: { ideal: "environment" }, width: { ideal: 2560 }, height: { ideal: 1440 }, frameRate: { ideal: 30 } }, audio: false })
+      .then((s) => {
+        if (!alive) { s.getTracks().forEach((t) => t.stop()); return; }
+        stream.current = s;
+        try { const caps = s.getVideoTracks()[0]?.getCapabilities?.() as (MediaTrackCapabilities & { torch?: boolean }) | undefined; if (!caps || caps.torch !== true) setTorchOk(false); } catch { setTorchOk(false); }
+        if (video.current) { video.current.srcObject = s; void video.current.play(); }
+      })
+      .catch(() => setErr("No se pudo abrir la cámara. Usa el botón de galería para cargar fotos."));
     return () => { alive = false; stream.current?.getTracks().forEach((t) => t.stop()); };
   }, []);
 
-  const grab = (max: number): Promise<Blob | null> => new Promise((res) => {
+  const shoot = () => {
     const v = video.current;
-    if (!v || !v.videoWidth) return res(null);
-    const k = Math.min(1, max / Math.max(v.videoWidth, v.videoHeight));
-    const c = document.createElement("canvas");
+    if (!v || !v.videoWidth) return;
+    const k = Math.min(1, 2600 / Math.max(v.videoWidth, v.videoHeight));
+    const c = (canvas.current ||= document.createElement("canvas"));
     c.width = Math.round(v.videoWidth * k); c.height = Math.round(v.videoHeight * k);
     c.getContext("2d")!.drawImage(v, 0, 0, c.width, c.height);
-    c.toBlob((b) => res(b), "image/jpeg", max > 1000 ? 0.95 : 0.7);
-  });
-
-  const shoot = async () => {
-    const b = await grab(5000);
-    if (!b) return;
-    setFlash(true); window.setTimeout(() => setFlash(false), 150);
-    cooling.current = Date.now() + 2200;           // tiempo para cambiar de hoja
-    stable.current = 0;
-    onCapture(new File([b], `hoja-${Date.now()}.jpg`, { type: "image/jpeg" }));
+    setFlash(true); window.setTimeout(() => setFlash(false), 120);
+    cooling.current = Date.now() + 1800; stable.current = 0;
+    c.toBlob((b) => { if (b) onCapture(new File([b], `hoja-${Date.now()}.jpg`, { type: "image/jpeg" })); }, "image/jpeg", 0.9);
   };
 
-  const [soft, setSoft] = useState(false);          // imagen movida/borrosa
+  // detección en el dispositivo (sin red), en un hilo aparte: ~6 veces por segundo
   useEffect(() => {
-    // detección en el propio dispositivo (sin red): unas 6 veces por segundo, en un hilo aparte
+    if (err) return;
     const t = window.setInterval(async () => {
-      if (busy.current || err || reviewing.current || !video.current) return;
+      const v = video.current;
+      if (busy.current || !v) return;
       busy.current = true;
       try {
-        const d = await detectLive(video.current, 240);
+        const d = await detectLive(v, 224);
         if (!d) return;
-        setSoft(d.sharp < 6);
         let c = d.quad;
         const p = prev.current;
         const same = !!c && !!p && c.every((q, i) => Math.abs(q[0] - p[i][0]) + Math.abs(q[1] - p[i][1]) < 0.03);
-        if (c && p && same) c = c.map((q, i) => [p[i][0] * 0.5 + q[0] * 0.5, p[i][1] * 0.5 + q[1] * 0.5]);   // suaviza el temblor
         const area = c ? Math.abs(c.reduce((a, q, i) => a + q[0] * c![(i + 1) % 4][1] - c![(i + 1) % 4][0] * q[1], 0)) / 2 : 0;
-        const big = area >= 0.2;                       // una hoja ocupa buena parte del cuadro; lo demás es ruido
-        stable.current = c && big && same && d.sharp >= 6 ? stable.current + 1 : 0;
+        if (area < 0.2) c = null;                                   // una hoja ocupa buena parte del cuadro; lo demás es ruido
+        const soft = d.sharp < 6;
+        stable.current = c && same && !soft ? stable.current + 1 : 0;
         prev.current = c;
-        setCorners(c);
-        if (autoRef.current && stable.current >= 4 && Date.now() > cooling.current) void shoot();
+        target.current = c;
+        setHint(!c ? "Apunta a la hoja" : soft ? "Mantén firme el teléfono" : stable.current >= 2 ? (autoRef.current ? "Quieto… capturando" : "Listo para capturar") : "Hoja detectada");
+        setReady(!!c && stable.current >= 2);
+        if (autoRef.current && c && stable.current >= 4 && Date.now() > cooling.current) shoot();
       } catch { /* se sigue intentando */ } finally { busy.current = false; }
-    }, 160);
+    }, 150);
     return () => window.clearInterval(t);
   }, [err]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // contorno animado: cada cuadro se acerca al objetivo (sin pasar por React → fluido)
+  useEffect(() => {
+    let raf = 0;
+    const tick = () => {
+      const v = video.current, el = poly.current;
+      if (v && el && v.videoWidth) {
+        const tg = target.current;
+        if (!tg) { cur.current = null; el.setAttribute("points", ""); }
+        else {
+          cur.current = cur.current ? cur.current.map((q, i) => [q[0] + (tg[i][0] - q[0]) * 0.35, q[1] + (tg[i][1] - q[1]) * 0.35]) : tg.map((q) => q.slice());
+          const bw = v.clientWidth, bh = v.clientHeight, k = Math.min(bw / v.videoWidth, bh / v.videoHeight);
+          const w = v.videoWidth * k, h = v.videoHeight * k, ox = (bw - w) / 2, oy = (bh - h) / 2;
+          el.setAttribute("points", cur.current.map(([x, y]) => `${(ox + x * w).toFixed(1)},${(oy + y * h).toFixed(1)}`).join(" "));
+        }
+      }
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, []);
 
   const toggleTorch = async () => {
     const tr = stream.current?.getVideoTracks()[0];
     try { await tr?.applyConstraints({ advanced: [{ torch: !torch } as MediaTrackConstraintSet] }); setTorch(!torch); } catch { setTorchOk(false); }
   };
 
+  const round = "flex h-11 w-11 items-center justify-center rounded-full bg-black/45 backdrop-blur";
   return (
     <div className="fixed inset-0 z-[80] flex flex-col bg-black text-white">
       <div className="relative min-h-0 flex-1">
-        {err ? <div className="flex h-full items-center justify-center p-6 text-center text-sm">{err}</div> : (
+        {err ? <div className="flex h-full items-center justify-center p-8 text-center text-sm text-white/80">{err}</div> : (
           <>
-            <video ref={video} playsInline muted className="h-full w-full object-contain" />
-            {corners && <PolyOverlay video={video} corners={corners} ready={stable.current >= 2} />}
+            <video ref={video} playsInline muted autoPlay className="h-full w-full object-contain" />
+            <svg className="pointer-events-none absolute inset-0 h-full w-full">
+              <polygon ref={poly} fill={ready ? "rgba(34,197,94,.22)" : "rgba(56,208,247,.16)"} stroke={ready ? "#22c55e" : "#38d0f7"} strokeWidth="3" strokeLinejoin="round" />
+            </svg>
             {flash && <div className="absolute inset-0 bg-white/70" />}
           </>
         )}
-        <div className="absolute left-0 right-0 top-0 flex items-center justify-between gap-2 bg-gradient-to-b from-black/70 to-transparent p-3 text-sm">
-          <button aria-label="Cerrar" className="flex h-10 w-10 items-center justify-center rounded-full bg-black/45 text-xl" onClick={onClose}>✕</button>
-          <span className="rounded-full bg-black/55 px-3 py-1 text-xs backdrop-blur">
-            {corners ? (soft ? "Mantén firme el teléfono" : stable.current >= 2 ? (auto ? "Quieto… capturando" : "Listo para capturar") : "Hoja detectada") : "Apunta a la hoja"}
-          </span>
+        <div className="absolute inset-x-0 top-0 flex items-center justify-between gap-2 bg-gradient-to-b from-black/70 to-transparent p-3" style={{ paddingTop: "max(12px, env(safe-area-inset-top))" }}>
+          <button aria-label="Cerrar el escáner" className={round} onClick={onClose}><Ic d="M6 6l12 12M18 6 6 18" /></button>
+          <span className="max-w-[55%] truncate rounded-full bg-black/55 px-3 py-1 text-xs backdrop-blur">{replacing != null ? "Reemplazando hoja" : hint}</span>
           <span className="flex items-center gap-2">
-            <button aria-label="Flash" title={torchOk ? (torch ? "Apagar flash" : "Encender flash") : "Este dispositivo no tiene flash"}
-              className={`flex h-10 w-10 items-center justify-center rounded-full ${torch ? "bg-yellow-400 text-black" : "bg-black/45 text-white"} ${torchOk ? "" : "opacity-40"}`}
-              onClick={() => void toggleTorch()}>
-              <svg viewBox="0 0 24 24" width="20" height="20" fill={torch ? "currentColor" : "none"} stroke="currentColor" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round">
-                <path d="M13 2 4 14h7l-1 8 9-12h-7z" />{!torch && <path d="M3 3l18 18" />}
-              </svg>
+            <button aria-label="Captura automática" aria-pressed={auto} title={auto ? "Captura automática: activada" : "Captura automática: desactivada"} className={`${round} ${auto ? "!bg-cyan-400 text-black" : ""}`} onClick={() => setAuto(!auto)}>
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round"><path d="M9 3h6M10 3v6L5 19a2 2 0 0 0 1.8 3h10.4A2 2 0 0 0 19 19l-5-10V3" /><path d="M7.5 15h9" /></svg>
+            </button>
+            <button aria-label="Flash" title={torchOk ? (torch ? "Apagar flash" : "Encender flash") : "Este dispositivo no tiene flash"} className={`${round} ${torch ? "!bg-yellow-400 text-black" : ""} ${torchOk ? "" : "opacity-40"}`} onClick={() => void toggleTorch()}>
+              <svg viewBox="0 0 24 24" width="22" height="22" fill={torch ? "currentColor" : "none"} stroke="currentColor" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round"><path d="M13 2 4 14h7l-1 8 9-12h-7z" />{!torch && <path d="M3 3l18 18" />}</svg>
             </button>
           </span>
         </div>
-        {review && <ReviewSheet r={review} onRepeat={onRepeat} onDelete={onDelete} onNext={onNext} onSave={onSave} onPrev={onPrevPage} onForward={onNextPage} onMode={onMode} onRotate={onRotate} nextLabel="Seguir escaneando" />}
       </div>
-      <div className="flex items-center justify-between gap-2 bg-black p-3" style={{ paddingBottom: "max(14px, env(safe-area-inset-bottom))" }}>
-        <div className="flex w-20 items-center">
-          {lastThumb
-            ? <button aria-label="Ver las hojas escaneadas" title="Ver las hojas escaneadas" onClick={onView} className="relative"><img src={lastThumb} alt="Última hoja" className="h-12 w-12 rounded-lg border-2 border-white/60 object-cover" /><span className="absolute -right-1.5 -top-1.5 rounded-full bg-cyan-400 px-1.5 text-[11px] font-bold text-black">{count}</span></button>
-            : <span className="h-12 w-12" />}
-        </div>
-        <button className="flex h-[72px] w-[72px] items-center justify-center rounded-full border-4 border-white active:scale-95 disabled:opacity-40" disabled={!!err} onClick={() => void shoot()} aria-label="Tomar foto"><span className="h-14 w-14 rounded-full bg-white" /></button>
-        <div className="flex w-20 flex-col items-end gap-2 text-xs">
-          <button className={`rounded-full px-3 py-1 font-medium ${auto ? "bg-cyan-400 text-black" : "bg-white/15 text-white"}`} onClick={() => setAuto(!auto)} aria-pressed={auto}>Auto {auto ? "✓" : ""}</button>
-          <button className="flex h-9 w-9 items-center justify-center rounded-full bg-cyan-400 text-lg font-bold text-black disabled:opacity-40" disabled={count === 0} onClick={onClose} aria-label="Listo" title="Listo">✓</button>
-        </div>
-      </div>
-    </div>
-  );
-}
 
-/** Contorno de la hoja sobre el video (el video usa object-contain: se calcula el rectángulo real). */
-function PolyOverlay({ video, corners, ready }: { video: React.RefObject<HTMLVideoElement>; corners: Corners; ready: boolean }) {
-  const v = video.current;
-  if (!v || !v.videoWidth) return null;
-  const bw = v.clientWidth, bh = v.clientHeight;
-  const k = Math.min(bw / v.videoWidth, bh / v.videoHeight);
-  const w = v.videoWidth * k, h = v.videoHeight * k;
-  const ox = (bw - w) / 2, oy = (bh - h) / 2;
-  const pts = corners.map(([x, y]) => `${ox + x * w},${oy + y * h}`).join(" ");
-  return (
-    <svg className="pointer-events-none absolute inset-0 h-full w-full">
-      <polygon points={pts} fill={ready ? "rgba(34,197,94,.22)" : "rgba(56,208,247,.18)"} stroke={ready ? "#22c55e" : "#38d0f7"} strokeWidth="3" />
-    </svg>
-  );
-}
-
-
-/** Vista de una hoja (recién tomada o ya guardada en la lista): se puede abrir las veces que quieras, dentro y fuera de la cámara. */
-export function ReviewSheet({ r, onRepeat, onDelete, onNext, onSave, onPrev, onForward, onAdjust, onMode, onRotate, nextLabel = "Otra hoja", fixed = false }: {
-  r: ScanReview; onRepeat?: () => void; onDelete: () => void; onNext: () => void; onSave: () => void;
-  onPrev?: () => void; onForward?: () => void; onAdjust?: () => void; onMode?: (m: string) => void; onRotate?: () => void; nextLabel?: string; fixed?: boolean;
-}) {
-  const btn = "flex flex-col items-center gap-0.5 rounded-lg border border-white/30 bg-white/10 px-2 py-2 text-[11px] active:scale-95 disabled:opacity-40";
-  const n = 3 + (onRepeat ? 1 : 0) + (onAdjust ? 1 : 0) + (onRotate ? 1 : 0);
-  return (
-    <div className={`${fixed ? "fixed inset-0 z-[80]" : "absolute inset-0 z-10"} flex flex-col bg-black/95 text-white`}>
-      <div className="flex items-center justify-between p-3 text-sm">
-        <b>Hoja {r.index} de {r.total}</b>
-        <span className="text-xs text-white/60">{r.busy ? "Procesando…" : "Así quedará"}</span>
-      </div>
-      <div className="relative min-h-0 flex-1 px-3">
-        {r.thumb ? <img src={r.thumb} alt={`Hoja ${r.index}`} className="mx-auto h-full max-w-full rounded bg-white object-contain" /> : null}
-        {r.busy && <div className="absolute inset-0 flex items-center justify-center"><span className="rounded bg-black/70 px-3 py-1 text-sm">Procesando…</span></div>}
-        {r.total > 1 && onPrev && <button className="absolute left-4 top-1/2 -translate-y-1/2 rounded-full bg-white/25 px-3 py-2 text-2xl" onClick={onPrev} aria-label="Hoja anterior">‹</button>}
-        {r.total > 1 && onForward && <button className="absolute right-4 top-1/2 -translate-y-1/2 rounded-full bg-white/25 px-3 py-2 text-2xl" onClick={onForward} aria-label="Hoja siguiente">›</button>}
-      </div>
-      {onMode && (
-        <div className="flex justify-center gap-2 overflow-x-auto px-3 pt-2">
-          {FILTERS.map(([k, l]) => (
-            <button key={k} onClick={() => onMode(k)} className={`shrink-0 rounded-full px-3 py-1 text-xs ${r.modo === k ? "bg-cyan-400 font-semibold text-black" : "bg-white/15 text-white"}`}>{l}</button>
-          ))}
+      <div className="bg-black" style={{ paddingBottom: "max(14px, env(safe-area-inset-bottom))" }}>
+        {pages.length > 0 && (
+          <div className="flex gap-2 overflow-x-auto px-3 pb-2 pt-2 [scrollbar-width:none]">
+            {pages.map((p, i) => (
+              <button key={p.id} onClick={() => onOpen(p.id)} className="relative h-14 w-11 shrink-0 overflow-hidden rounded-md border-2 border-white/50" aria-label={`Abrir la hoja ${i + 1}`}>
+                {p.src ? <img src={p.src} alt="" className="h-full w-full object-cover" /> : <span className="block h-full w-full animate-pulse bg-white/20" />}
+                <span className="absolute bottom-0 right-0 rounded-tl bg-black/70 px-1 text-[10px]">{i + 1}</span>
+              </button>
+            ))}
+          </div>
+        )}
+        <div className="flex items-center justify-between px-5 pt-1">
+          <div className="flex w-20 justify-start">
+            <button aria-label="Cargar imágenes de la galería" title="Cargar imágenes" className="relative flex h-12 w-12 items-center justify-center rounded-lg border-2 border-white/60 bg-white/10" onClick={() => file.current?.click()}>
+              <Ic d="M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M9 9.5h.01" size={24} />
+              <span className="absolute -right-1.5 -top-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-cyan-400 text-sm font-bold leading-none text-black">+</span>
+            </button>
+            <input ref={file} className="hidden" type="file" accept="image/*" multiple onChange={(e) => { onPick(Array.from(e.target.files || [])); e.target.value = ""; }} />
+          </div>
+          <button className="flex h-[74px] w-[74px] items-center justify-center rounded-full border-4 border-white active:scale-95 disabled:opacity-40" disabled={!!err} onClick={shoot} aria-label="Tomar foto"><span className="h-[56px] w-[56px] rounded-full bg-white" /></button>
+          <div className="flex w-20 justify-end">
+            {pages.length > 0 ? (
+              <button className="flex h-12 items-center gap-1 rounded-full bg-cyan-400 px-4 font-semibold text-black" onClick={onDone} aria-label="Revisar las hojas"><Ic d="M5 12l5 5 9-10" size={20} />{pages.length}</button>
+            ) : <span className="h-12 w-12" />}
+          </div>
         </div>
-      )}
-      {(r.hint || r.savedMsg) && <p className={`px-3 pt-2 text-center text-xs ${r.savedMsg ? "text-emerald-300" : "text-amber-300"}`}>{r.savedMsg || r.hint}</p>}
-      <div className="grid gap-2 p-3" style={{ gridTemplateColumns: `repeat(${n + 2}, minmax(0, 1fr))`, paddingBottom: "max(12px, env(safe-area-inset-bottom))" }}>
-        {onRepeat && <button className={btn} onClick={onRepeat}><span className="text-lg">↺</span>Repetir</button>}
-        {onRotate && <button className={btn} onClick={onRotate}><span className="text-lg">⟳</span>Girar</button>}
-        {onAdjust && <button className={btn} onClick={onAdjust}><span className="text-lg">✎</span>Ajustar</button>}
-        <a className={`${btn} ${r.thumb ? "" : "pointer-events-none opacity-40"}`} href={r.thumb} download={r.filename}><span className="text-lg">⭳</span>Descargar</a>
-        <button className={`${btn} text-red-300`} onClick={onDelete}><span className="text-lg">🗑</span>Eliminar</button>
-        <button className={btn} onClick={onNext} disabled={r.busy}><span className="text-lg">{fixed ? "✕" : "＋"}</span>{nextLabel}</button>
-        <button className={`${btn} !border-cyan-400 !bg-cyan-500 font-semibold text-black`} disabled={!r.canSave || r.saving} onClick={onSave}><span className="text-lg">{r.saving ? "…" : "✓"}</span>{r.saving ? "Guardando" : "Guardar"}</button>
       </div>
     </div>
   );
