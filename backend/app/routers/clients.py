@@ -394,7 +394,7 @@ _LADOS = {"cliente": "Cliente", "site": "Site", "pop": "POP", "pdi": "PDI"}
 
 
 def _add_reporte(row: models.Client, user: models.User, rep: dict) -> None:
-    rep = {k: str(v)[:300] for k, v in rep.items() if k in ("tipo", "nombre", "filename", "url", "utc")}
+    rep = {k: str(v)[:300] for k, v in rep.items() if k in ("tipo", "nombre", "filename", "url", "utc", "carpeta")}
     rep["generado"] = dt.datetime.now().strftime("%Y-%m-%d %H:%M")
     rep["por"] = user.username
     reportes = [r for r in (row.reportes or []) if r.get("filename") != rep.get("filename")]
