@@ -4,13 +4,13 @@ import type { Corners } from "../utils/scanImage";
 
 /** Cámara en vivo: marca la hoja mientras apuntas y la captura sola cuando se queda quieta (o con el botón). */
 export interface ScanReview {
-  thumb: string; busy: boolean; index: number; filename: string;
+  thumb: string; busy: boolean; index: number; total: number; filename: string;
   canSave: boolean; saving: boolean; hint: string; savedMsg: string;
 }
 
-export default function ScanCamera({ count, lastThumb, review, onCapture, onClose, onRepeat, onDelete, onNext, onSave }: {
+export default function ScanCamera({ count, lastThumb, review, onCapture, onClose, onRepeat, onDelete, onNext, onSave, onView, onPrevPage, onNextPage }: {
   count: number; lastThumb?: string; review: ScanReview | null; onCapture: (f: File) => void; onClose: () => void;
-  onRepeat: () => void; onDelete: () => void; onNext: () => void; onSave: () => void;
+  onRepeat: () => void; onDelete: () => void; onNext: () => void; onSave: () => void; onView: () => void; onPrevPage: () => void; onNextPage: () => void;
 }) {
   const video = useRef<HTMLVideoElement>(null);
   const stream = useRef<MediaStream | null>(null);
@@ -70,7 +70,9 @@ export default function ScanCamera({ count, lastThumb, review, onCapture, onClos
         setCorners(c);
         const p = prev.current;
         const same = !!c && !!p && c.every((q, i) => Math.abs(q[0] - p[i][0]) + Math.abs(q[1] - p[i][1]) < 0.03);
-        stable.current = c && same ? stable.current + 1 : 0;
+        const area = c ? Math.abs(c.reduce((a, q, i) => a + q[0] * c[(i + 1) % 4][1] - c[(i + 1) % 4][0] * q[1], 0)) / 2 : 0;
+        const big = area >= 0.2;                       // una hoja ocupa buena parte del cuadro; lo demás es ruido
+        stable.current = c && big && same ? stable.current + 1 : 0;
         prev.current = c;
         if (autoRef.current && stable.current >= 3 && Date.now() > cooling.current) void shoot();
       } catch { /* sin red: se sigue intentando */ } finally { busy.current = false; }
@@ -106,11 +108,13 @@ export default function ScanCamera({ count, lastThumb, review, onCapture, onClos
             </button>
           </span>
         </div>
-        {review && <ReviewSheet r={review} onRepeat={onRepeat} onDelete={onDelete} onNext={onNext} onSave={onSave} />}
+        {review && <ReviewSheet r={review} onRepeat={onRepeat} onDelete={onDelete} onNext={onNext} onSave={onSave} onPrev={onPrevPage} onForward={onNextPage} nextLabel="Seguir escaneando" />}
       </div>
       <div className="flex items-center justify-between gap-2 bg-black/90 p-3" style={{ paddingBottom: "max(12px, env(safe-area-inset-bottom))" }}>
         <div className="flex w-24 items-center gap-2">
-          {lastThumb ? <img src={lastThumb} alt="Última hoja" className="h-12 w-12 rounded border border-white/40 object-cover" /> : <span className="h-12 w-12" />}
+          {lastThumb
+            ? <button aria-label="Ver las hojas escaneadas" title="Ver las hojas escaneadas" onClick={onView} className="relative"><img src={lastThumb} alt="Última hoja" className="h-12 w-12 rounded border border-white/40 object-cover" /><span className="absolute -right-1 -top-1 rounded-full bg-cyan-500 px-1.5 text-[10px] font-bold text-black">{count}</span></button>
+            : <span className="h-12 w-12" />}
         </div>
         <button className="h-16 w-16 rounded-full border-4 border-white bg-white/90 active:scale-95 disabled:opacity-40" disabled={!!err} onClick={() => void shoot()} aria-label="Tomar foto" />
         <div className="flex w-24 flex-col items-end gap-1 text-xs">
@@ -139,22 +143,32 @@ function PolyOverlay({ video, corners, ready }: { video: React.RefObject<HTMLVid
 }
 
 
-/** Resultado de la hoja recién tomada: se ve ya recortada y enderezada, con todo lo que se puede hacer ahí mismo. */
-function ReviewSheet({ r, onRepeat, onDelete, onNext, onSave }: { r: ScanReview; onRepeat: () => void; onDelete: () => void; onNext: () => void; onSave: () => void }) {
-  const btn = "flex flex-col items-center gap-0.5 rounded-lg border border-white/30 bg-white/10 px-3 py-2 text-[11px] active:scale-95 disabled:opacity-40";
+/** Vista de una hoja (recién tomada o ya guardada en la lista): se puede abrir las veces que quieras, dentro y fuera de la cámara. */
+export function ReviewSheet({ r, onRepeat, onDelete, onNext, onSave, onPrev, onForward, onAdjust, nextLabel = "Otra hoja", fixed = false }: {
+  r: ScanReview; onRepeat?: () => void; onDelete: () => void; onNext: () => void; onSave: () => void;
+  onPrev?: () => void; onForward?: () => void; onAdjust?: () => void; nextLabel?: string; fixed?: boolean;
+}) {
+  const btn = "flex flex-col items-center gap-0.5 rounded-lg border border-white/30 bg-white/10 px-2 py-2 text-[11px] active:scale-95 disabled:opacity-40";
+  const n = 3 + (onRepeat ? 1 : 0) + (onAdjust ? 1 : 0);
   return (
-    <div className="absolute inset-0 z-10 flex flex-col bg-black/95">
-      <div className="flex items-center justify-between p-3 text-sm"><b>Hoja {r.index}</b><span className="text-xs text-white/60">{r.busy ? "Procesando…" : "Recortada y enderezada"}</span></div>
+    <div className={`${fixed ? "fixed inset-0 z-[80]" : "absolute inset-0 z-10"} flex flex-col bg-black/95 text-white`}>
+      <div className="flex items-center justify-between p-3 text-sm">
+        <b>Hoja {r.index} de {r.total}</b>
+        <span className="text-xs text-white/60">{r.busy ? "Procesando…" : "Así quedará"}</span>
+      </div>
       <div className="relative min-h-0 flex-1 px-3">
         {r.thumb ? <img src={r.thumb} alt={`Hoja ${r.index}`} className="mx-auto h-full max-w-full rounded bg-white object-contain" /> : null}
         {r.busy && <div className="absolute inset-0 flex items-center justify-center"><span className="rounded bg-black/70 px-3 py-1 text-sm">Procesando…</span></div>}
+        {r.total > 1 && onPrev && <button className="absolute left-4 top-1/2 -translate-y-1/2 rounded-full bg-white/25 px-3 py-2 text-2xl" onClick={onPrev} aria-label="Hoja anterior">‹</button>}
+        {r.total > 1 && onForward && <button className="absolute right-4 top-1/2 -translate-y-1/2 rounded-full bg-white/25 px-3 py-2 text-2xl" onClick={onForward} aria-label="Hoja siguiente">›</button>}
       </div>
       {(r.hint || r.savedMsg) && <p className={`px-3 pt-2 text-center text-xs ${r.savedMsg ? "text-emerald-300" : "text-amber-300"}`}>{r.savedMsg || r.hint}</p>}
-      <div className="grid grid-cols-5 gap-2 p-3" style={{ paddingBottom: "max(12px, env(safe-area-inset-bottom))" }}>
-        <button className={btn} onClick={onRepeat}><span className="text-lg">↺</span>Repetir</button>
+      <div className="grid gap-2 p-3" style={{ gridTemplateColumns: `repeat(${n + 2}, minmax(0, 1fr))`, paddingBottom: "max(12px, env(safe-area-inset-bottom))" }}>
+        {onRepeat && <button className={btn} onClick={onRepeat}><span className="text-lg">↺</span>Repetir</button>}
+        {onAdjust && <button className={btn} onClick={onAdjust}><span className="text-lg">✎</span>Ajustar</button>}
         <a className={`${btn} ${r.thumb ? "" : "pointer-events-none opacity-40"}`} href={r.thumb} download={r.filename}><span className="text-lg">⭳</span>Descargar</a>
         <button className={`${btn} text-red-300`} onClick={onDelete}><span className="text-lg">🗑</span>Eliminar</button>
-        <button className={btn} onClick={onNext} disabled={r.busy}><span className="text-lg">＋</span>Otra hoja</button>
+        <button className={btn} onClick={onNext} disabled={r.busy}><span className="text-lg">{fixed ? "✕" : "＋"}</span>{nextLabel}</button>
         <button className={`${btn} !border-cyan-400 !bg-cyan-500 font-semibold text-black`} disabled={!r.canSave || r.saving} onClick={onSave}><span className="text-lg">{r.saving ? "…" : "✓"}</span>{r.saving ? "Guardando" : "Guardar"}</button>
       </div>
     </div>

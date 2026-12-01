@@ -459,6 +459,36 @@ def test_cuenta_dueno_se_crea_aunque_el_nombre_ya_exista(client):
         db.close()
 
 
+def test_escaner_detecta_solo_hojas_reales():
+    """Hoja cruzada debajo o punta de otra hoja no se cuentan; apuntar al vacío no detecta nada."""
+    import numpy as np
+    from PIL import Image, ImageDraw
+    from app.services import scan_docs as SD
+
+    def scene(extra=None):
+        a = np.random.RandomState(1).normal(0, 5, (480, 640, 1)) + np.array((70, 55, 45))
+        im = Image.fromarray(np.clip(a, 0, 255).astype("uint8"))
+        d = ImageDraw.Draw(im)
+        for q in extra or []:
+            d.polygon(q, fill=(236, 236, 231))
+        quad = [(150, 90), (500, 100), (520, 430), (130, 410)]
+        d.polygon(quad, fill=(240, 240, 235))
+        for y in range(140, 380, 18):
+            d.line([(190, y), (470, y + 2)], fill=(60, 60, 60), width=2)
+        return im, quad
+
+    def err(c, quad):
+        pts = [(x * 640, y * 480) for x, y in c]
+        return max(min(((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2) ** 0.5 for a in pts) for b in quad)
+    for extra in (None, [[(30, 180), (610, 260), (590, 330), (10, 250)]], [[(380, 0), (560, 0), (560, 80), (430, 70)]]):
+        im, quad = scene(extra)
+        c = SD.detect_corners(im)
+        assert c and err(c, quad) < 25
+    vac = Image.fromarray(np.clip(np.random.RandomState(2).normal(0, 5, (480, 640, 3)) + 90, 0, 255).astype("uint8"))
+    assert SD.detect_corners(vac) is None
+    grad = Image.fromarray(np.tile(np.linspace(60, 190, 640).astype("uint8"), (480, 1))).convert("RGB")
+    assert SD.detect_corners(grad) is None
+    assert SD.detect_corners(Image.fromarray(np.random.RandomState(3).randint(0, 255, (480, 640, 3)).astype("uint8"))) is None
 def test_dueno_herramientas_extra(client):
     """Anuncio global, actividad de todas las contratas, desactivar usuarios y cerrar sesiones desde el panel del dueño."""
     o = _owner(client)
