@@ -12,7 +12,7 @@ from typing import List, Optional, Sequence, Tuple
 
 import numpy as np
 
-from PIL import Image, ImageFilter, ImageOps
+from PIL import Image, ImageDraw, ImageFilter, ImageOps
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.utils import ImageReader
 from reportlab.pdfgen import canvas
@@ -172,54 +172,179 @@ def _poly_area(pts: Sequence[Tuple[float, float]]) -> float:
     return abs(sum(pts[i][0] * pts[(i + 1) % 4][1] - pts[(i + 1) % 4][0] * pts[i][1] for i in range(4))) / 2
 
 
+def _hull(points: np.ndarray) -> np.ndarray:
+    """Envolvente convexa (cadena monótona) de puntos (x, y)."""
+    pts = sorted(set(map(tuple, points.tolist())))
+    if len(pts) <= 3:
+        return np.asarray(pts, float)
+
+    def cross(o, a, b):
+        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+    lo, up = [], []
+    for p in pts:
+        while len(lo) >= 2 and cross(lo[-2], lo[-1], p) <= 0:
+            lo.pop()
+        lo.append(p)
+    for p in reversed(pts):
+        while len(up) >= 2 and cross(up[-2], up[-1], p) <= 0:
+            up.pop()
+        up.append(p)
+    return np.asarray(lo[:-1] + up[:-1], float)
+
+
+def _simplify(poly: np.ndarray, eps: float) -> np.ndarray:
+    """Quita vértices casi alineados de un polígono convexo (deja unas pocas decenas)."""
+    pts = [tuple(p) for p in poly]
+    changed = True
+    while changed and len(pts) > 4:
+        changed = False
+        best_i, best_d = -1, eps
+        n = len(pts)
+        for i in range(n):
+            a, b, c = pts[i - 1], pts[i], pts[(i + 1) % n]
+            den = math.hypot(c[0] - a[0], c[1] - a[1]) or 1.0
+            d = abs((c[0] - a[0]) * (a[1] - b[1]) - (a[0] - b[0]) * (c[1] - a[1])) / den
+            if d < best_d:
+                best_i, best_d = i, d
+        if best_i >= 0:
+            pts.pop(best_i)
+            changed = True
+    return np.asarray(pts, float)
+
+
+def _quad_fit(g: np.ndarray, gx: np.ndarray, mask: np.ndarray, hull: np.ndarray):
+    """Mejor cuadrilátero con vértices en la envolvente: dentro todo es «hoja», sus lados caen sobre bordes reales de la imagen
+    (una hoja cruzada debajo o la punta de otra no suman, porque sus bordes no coinciden con los lados)."""
+    h, w = g.shape
+    n = len(hull)
+    if n < 4:
+        return None, 0.0
+    small = Image.fromarray((mask * 255).astype("uint8")).resize((64, 64), Image.Resampling.BILINEAR)
+    ms = np.asarray(small) > 127
+    k = 64.0 / w, 64.0 / h
+    best, best_s = None, 0.0
+    for i in range(n):
+        for j in range(i + 1, n):
+            for l in range(j + 1, n):
+                for m in range(l + 1, n):
+                    q = hull[[i, j, l, m]]
+                    area = _poly_area([tuple(p) for p in q])
+                    if area < 0.12 * h * w:
+                        continue
+                    # ángulos razonables (una hoja en perspectiva no tiene esquinas muy agudas)
+                    ok = True
+                    for t in range(4):
+                        a, b, c = q[t - 1], q[t], q[(t + 1) % 4]
+                        v1, v2 = a - b, c - b
+                        cosang = float(np.dot(v1, v2) / ((np.linalg.norm(v1) * np.linalg.norm(v2)) or 1))
+                        if abs(cosang) > 0.62:        # fuera de ~52°..128°
+                            ok = False
+                            break
+                    if not ok:
+                        continue
+                    poly = Image.new("L", (64, 64), 0)
+                    ImageDraw.Draw(poly).polygon([(float(x * k[0]), float(y * k[1])) for x, y in q], fill=255)
+                    pm = np.asarray(poly) > 127
+                    inside = int(pm.sum())
+                    if inside < 20:
+                        continue
+                    cover = float((pm & ms).sum()) / inside
+                    if cover < 0.9:
+                        continue
+                    s = area * cover ** 8
+                    if s > best_s * 0.55:             # solo los candidatos que compiten pasan a la prueba de bordes
+                        edge = _edge_support(g, gx, q)
+                        sc = (area / (h * w)) * cover ** 8 * (0.25 + 0.75 * edge)
+                        if sc > best_s:
+                            best, best_s = q, sc
+    if best is None:
+        return None, 0.0
+    return best, best_s
+
+
+def _edge_support(g: np.ndarray, gmag: np.ndarray, q: np.ndarray) -> float:
+    """Parte de los lados del cuadrilátero que cae sobre un borde claro de la imagen (0..1)."""
+    h, w = g.shape
+    hits = tot = 0
+    for t in range(4):
+        a, b = q[t], q[(t + 1) % 4]
+        for u in np.linspace(0.08, 0.92, 24):
+            x, y = a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u
+            x0, x1, y0, y1 = int(max(0, x - 2)), int(min(w, x + 3)), int(max(0, y - 2)), int(min(h, y + 3))
+            if x1 <= x0 or y1 <= y0:
+                continue
+            tot += 1
+            if gmag[y0:y1, x0:x1].max() > EDGE_MIN:
+                hits += 1
+    return hits / tot if tot else 0.0
+
+
+EDGE_MIN = 9.0           # diferencia de brillo (0..255, ya suavizada) que cuenta como borde real
+MIN_CONTRAST = 18.0      # la hoja debe verse más clara que lo que la rodea
+MIN_EDGE = 0.55
+
+
 def detect_corners(img: Image.Image) -> Optional[List[List[float]]]:
-    """Esquinas de la hoja (arriba-izq, arriba-der, abajo-der, abajo-izq) en 0..1, o None si no se distingue una hoja."""
+    """Esquinas de la hoja (arriba-izq, arriba-der, abajo-der, abajo-izq) en 0..1, o None si no hay una hoja clara
+    (apuntar al vacío, a una pared lisa o a una mesa no devuelve nada)."""
     small = ImageOps.exif_transpose(img).convert("RGB")
-    small.thumbnail((240, 240), Image.Resampling.BILINEAR)
-    g_img = ImageOps.grayscale(small).filter(ImageFilter.GaussianBlur(1.5))
+    small.thumbnail((200, 200), Image.Resampling.BILINEAR)
+    g_img = ImageOps.grayscale(small).filter(ImageFilter.GaussianBlur(1.2))
     g = np.asarray(g_img, dtype=np.float64)
     h, w = g.shape
     if h < 20 or w < 20:
         return None
-    thr = _otsu(g)
-    best, best_score = None, 0.0
-    for bright in (True, False):
-        mask = (g > thr) if bright else (g <= thr)
+    if g.std() < 12:                                        # imagen casi lisa: no hay nada que escanear
+        return None
+    dx = np.abs(np.diff(g, axis=1, prepend=g[:, :1]))
+    dy = np.abs(np.diff(g, axis=0, prepend=g[:1, :]))
+    gmag = np.maximum(dx, dy)
+    otsu = _otsu(g)
+    best, best_score, best_mask = None, 0.0, None
+    for thr in (otsu * 0.85, otsu, min(235.0, otsu * 1.15)):
+        mask = g > thr
         m_img = Image.fromarray((mask * 255).astype("uint8"))
-        m_img = m_img.filter(ImageFilter.MinFilter(3)).filter(ImageFilter.MaxFilter(3))   # quita ruido
+        m_img = m_img.filter(ImageFilter.MinFilter(5)).filter(ImageFilter.MaxFilter(5))   # corta uniones finas (dedos, puntas, sombras)
         mask = np.asarray(m_img) > 127
-        if mask.sum() < 0.1 * h * w:
+        if mask.sum() < 0.12 * h * w:
             continue
         ys, xs = _largest_component(mask)
-        area = len(xs)
-        frac = area / (h * w)
-        if frac < 0.15:
+        if len(xs) < 0.12 * h * w or len(xs) > 0.97 * h * w:
             continue
-        s, d = xs + ys, xs - ys
-        tl, br = (xs[s.argmin()], ys[s.argmin()]), (xs[s.argmax()], ys[s.argmax()])
-        tr, bl = (xs[d.argmax()], ys[d.argmax()]), (xs[d.argmin()], ys[d.argmin()])
-        quad = [tl, tr, br, bl]
-        qa = _poly_area(quad)
-        if qa <= 0:
+        comp = np.zeros_like(mask)
+        comp[ys, xs] = True
+        edge_pts = comp & ~np.asarray(Image.fromarray((comp * 255).astype("uint8")).filter(ImageFilter.MinFilter(3))).astype(bool)
+        ey, ex = np.nonzero(edge_pts)
+        if len(ex) < 12:
             continue
-        convex = area / qa                     # ~1 si la región es un cuadrilátero
-        border = np.zeros_like(mask)
-        border[0, :] = border[-1, :] = border[:, 0] = border[:, -1] = True
-        cover = float((mask & border).sum()) / float(border.sum())   # un fondo toca todo el borde; una hoja no
-        if convex < 0.82 or convex > 1.08:
+        hull = _simplify(_hull(np.stack([ex, ey], 1).astype(float)), 1.2)
+        if len(hull) > 22:
+            hull = _simplify(hull, 2.5)
+        q, sc = _quad_fit(g, gmag, comp, hull)
+        if q is None or sc <= best_score:
             continue
-        if frac > 0.97:
+        # no es una hoja si no se distingue de lo que la rodea o sus lados no son bordes reales
+        edge = _edge_support(g, gmag, q)
+        qi = Image.new("L", (w, h), 0)
+        ImageDraw.Draw(qi).polygon([(float(x), float(y)) for x, y in q], fill=255)
+        inside = np.asarray(qi) > 127
+        ring = np.asarray(qi.filter(ImageFilter.MaxFilter(15))) > 127
+        ring &= ~inside
+        if inside.sum() < 50 or ring.sum() < 30:
+            ring_mean = g[~inside].mean() if (~inside).any() else g.mean()
+        else:
+            ring_mean = g[ring].mean()
+        contrast = float(g[inside].mean() - ring_mean)
+        if edge < MIN_EDGE or contrast < MIN_CONTRAST:
             continue
-        score = convex * (1 - 0.6 * cover) * (1 - abs(frac - 0.6) * 0.3)
-        if score > best_score:
-            best_score, best = score, quad
+        best, best_score, best_mask = q, sc, comp
     if best is None:
         return None
-    # un poco hacia adentro: no se queda la sombra del borde
-    cx = sum(p[0] for p in best) / 4
-    cy = sum(p[1] for p in best) / 4
+    quad = order_corners(best.tolist())
+    cx = sum(p[0] for p in quad) / 4
+    cy = sum(p[1] for p in quad) / 4
     out = []
-    for x, y in best:
+    for x, y in quad:
         x, y = x + (cx - x) * 0.012, y + (cy - y) * 0.012
         out.append([round(float(min(1, max(0, (x + 0.5) / w))), 4), round(float(min(1, max(0, (y + 0.5) / h))), 4)])
     return out
