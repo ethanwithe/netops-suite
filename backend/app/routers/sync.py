@@ -161,7 +161,7 @@ def _apply_client(db: Session, user: models.User, op: OpIn) -> dict:
         have = {r.get("filename"): r for r in (row.reportes or [])}
         for r in inc:
             if isinstance(r, dict) and r.get("filename") and r["filename"] not in have:
-                have[r["filename"]] = {k: str(v)[:300] for k, v in r.items() if k in ("tipo", "nombre", "filename", "url", "utc", "generado", "por")}
+                have[r["filename"]] = {k: str(v)[:300] for k, v in r.items() if k in ("tipo", "nombre", "filename", "url", "utc", "generado", "por", "carpeta")}
         row.reportes = list(have.values())[-150:]
     db.flush()
     return _res(op, "applied", version=row.version + (1 if db.is_modified(row) else 0), server_id=row.id)
