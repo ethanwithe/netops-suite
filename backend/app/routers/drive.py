@@ -26,7 +26,7 @@ from app.services import filestore
 
 router = APIRouter(prefix="/api/drive", tags=["drive"])
 MAX_ZIP_FILES = 3000
-GROUPS = {"fotos": "Fotos", "escaneos": "Escaneos"}
+GROUPS = {"fotos": "Fotos", "escaneos": "Archivos escaneados"}
 
 
 def _tpl(db: Session, actor: models.User) -> str:
@@ -91,7 +91,11 @@ def _crumbs(db, actor, parts):
         out.append({"name": label, "path": "/".join(acc)})
     if "g" in parts and "c" in parts:
         acc.append(f"g:{parts['g']}")
-        out.append({"name": GROUPS.get(parts["g"], parts["g"]), "path": "/".join(acc)})
+        label = GROUPS.get(parts["g"])
+        if not label:
+            cc = db.get(models.Client, parts["c"])
+            label = next((r.get("carpeta") for r in (cc.reportes or []) if r.get("carpeta") and D.scan_group(r) == parts["g"]), parts["g"]) if cc else parts["g"]
+        out.append({"name": label, "path": "/".join(acc)})
     return out
 
 
@@ -126,6 +130,13 @@ def list_folder(path: str = "", q: str = "", versions: bool = False, actor: mode
                 n = sum(1 for f in allf if f.get("group") == key)
                 if n:
                     folders.append({"name": label, "key": key, "path": f"{base}/g:{key}", "count": n, "unit": "archivo(s)", "last": "", "group": key})
+            custom: Dict[str, dict] = {}
+            for f in allf:
+                k = f.get("group") or ""
+                if k.startswith("esc-"):
+                    e = custom.setdefault(k, {"name": f.get("folder") or k, "key": k, "path": f"{base}/g:{k}", "count": 0, "unit": "archivo(s)", "last": "", "group": k})
+                    e["count"] += 1
+            folders.extend(custom.values())
             for fmt, lab in (("txt", "TXT"), ("docx", "Word"), ("xlsx", "Excel")):
                 files.append({"name": f"Datos del cliente ({lab})", "label": f"Datos del cliente ({lab})", "kind": "datos", "at": "", "by": "",
                               "url": f"/api/drive/client/{c.id}/datos?fmt={fmt}", "source": "generated", "group": "", "client_id": c.id})
@@ -253,7 +264,7 @@ def zip_folder(path: str = "", actor: models.User = Depends(current_user), db: S
                     data = _read(item)
                     if data is None:
                         continue
-                    sub = ("Fotos/" if f["kind"] == "foto" else ("Escaneos/" if f.get("group") == "escaneos" else "")) + ("Anteriores/" if item is not f else "")
+                    sub = ("Fotos/" if f["kind"] == "foto" else (_safe(GROUPS.get(f.get("group") or "", f.get("folder") or "Archivos escaneados")) + "/" if f.get("group") and f["kind"] != "foto" else "")) + ("Anteriores/" if item is not f else "")
                     arc = f"{base}/{sub}{_safe(item['name'])}"
                     k = 1
                     while arc in used:
@@ -360,3 +371,17 @@ def trash_client(client_id: str, actor: models.User = Depends(current_user), db:
     log_activity(db, actor, "cliente_a_papelera", f"SOT {c.sot or '-'}", c.id)
     db.commit()
     return {"ok": True}
+
+
+def client_path(db: Session, actor: models.User, c: models.Client, group: str = "") -> str:
+    """Ruta de la carpeta de un cliente en Archivos (año > [usuario] > mes > cliente [> grupo])."""
+    d = D.when(c)
+    segs = [f"y:{d.year}"]
+    if _is_staff(actor):
+        uids = next((u for cc, u in D.clients_in_scope(db, actor) if cc.id == c.id), [])
+        if uids:
+            segs.append(f"u:{uids[0]}")
+    segs += [f"m:{d.year:04d}-{d.month:02d}", f"c:{c.id}"]
+    if group:
+        segs.append(f"g:{group}")
+    return "/".join(segs)

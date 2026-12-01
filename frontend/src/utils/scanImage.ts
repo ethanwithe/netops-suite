@@ -37,14 +37,18 @@ type Src = ImageBitmap | HTMLVideoElement | HTMLCanvasElement;
 const sizeOf = (s: Src) => (s instanceof HTMLVideoElement ? [s.videoWidth, s.videoHeight] : [s.width, s.height]);
 
 /** Pasa cualquier fuente a píxeles RGBA con el lado mayor ≤ max, girada `rot` grados (múltiplos de 90). */
-export function toRaster(s: Src, max: number, rot = 0): Raster {
+let scratch: HTMLCanvasElement | null = null;
+export function toRaster(s: Src, max: number, rot = 0, reuse = false): Raster {
   const [sw, sh] = sizeOf(s);
   const k = Math.min(1, max / Math.max(sw, sh));
   const w = Math.max(1, Math.round(sw * k)), h = Math.max(1, Math.round(sh * k));
   const turn = ((rot % 360) + 360) % 360;
-  const c = document.createElement("canvas");
-  c.width = turn % 180 ? h : w; c.height = turn % 180 ? w : h;
+  const c = reuse ? (scratch ||= document.createElement("canvas")) : document.createElement("canvas");   // en vivo se reutiliza el lienzo: sin tirones
+  const cw = turn % 180 ? h : w, ch = turn % 180 ? w : h;
+  if (c.width !== cw) c.width = cw;
+  if (c.height !== ch) c.height = ch;
   const g = c.getContext("2d", { willReadFrequently: true })!;
+  g.setTransform(1, 0, 0, 1, 0, 0);
   g.translate(c.width / 2, c.height / 2);
   g.rotate((turn * Math.PI) / 180);
   g.drawImage(s, -w / 2, -h / 2, w, h);
@@ -82,7 +86,7 @@ export async function detectCorners(blob: Blob): Promise<Corners | null> {
 /** Detección en vivo sobre el video: devuelve esquinas y nitidez del cuadro. */
 export async function detectLive(v: HTMLVideoElement, max = 240): Promise<{ quad: Quad | null; sharp: number } | null> {
   if (!v.videoWidth) return null;
-  return call<{ quad: Quad | null; sharp: number }>({ type: "detect" }, toRaster(v, max));
+  return call<{ quad: Quad | null; sharp: number }>({ type: "detect" }, toRaster(v, max, 0, true));
 }
 
 /** Pasa una hoja (ya girada, como la da rotatedBitmap) por el proceso completo y la devuelve como JPEG. */

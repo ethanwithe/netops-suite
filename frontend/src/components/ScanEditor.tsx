@@ -60,7 +60,7 @@ export default function ScanEditor({ file, initial, onApply, onClose }: { file: 
   const poly = corners.map(([x, y]) => `${x * 100},${y * 100}`).join(" ");
 
   return (
-    <div className="fixed inset-0 z-[75] flex flex-col bg-black/70 p-3" onClick={onClose}>
+    <div className="fixed inset-0 z-[90] flex flex-col bg-black/70 p-3" onClick={onClose}>
       <div className="mx-auto flex max-h-full w-full max-w-5xl flex-col gap-2 rounded-lg bg-white p-3 dark:bg-slate-900" onClick={(e) => e.stopPropagation()}>
         <div className="flex flex-wrap items-center gap-2 text-sm">
           <b>Ajustar hoja</b>
