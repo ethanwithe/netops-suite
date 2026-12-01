@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api, apiErrorMessage } from "../api/client";
 import ClientPicker from "../components/ClientPicker";
-import ScanCamera from "../components/ScanCamera";
+import ScanCamera, { ReviewSheet } from "../components/ScanCamera";
 import ScanEditor from "../components/ScanEditor";
 import Spinner from "../components/Spinner";
 import type { ClientRecord } from "../store/clients";
@@ -33,7 +33,7 @@ export default function ScanPage() {
   const [showCfg, setShowCfg] = useState(false);
   const [editing, setEditing] = useState<Page | null>(null);
   const [cam, setCam] = useState(false);
-  const [reviewId, setReviewId] = useState<number | null>(null);
+  const [reviewId, setReviewId] = useState<number | null>(null);   // hoja que se está viendo (dentro o fuera de la cámara)
   const [camMsg, setCamMsg] = useState("");
   const seq = useRef(1);
   const eff = original ? "original" : mode;
@@ -120,7 +120,16 @@ export default function ScanPage() {
 
   if (!prefs) return <div className="card text-sm">{err || <span className="inline-flex items-center gap-2"><Spinner />Cargando…</span>}</div>;
   const rv = reviewId != null ? pages.find((p) => p.id === reviewId) : undefined;
-  const hint = !tipo ? "Elige el tipo de documento antes de guardar" : !(sot.trim() || cliente.trim()) ? "Para guardar falta el cliente o la SOT: toca «Otra hoja» y complétalo al salir" : "";
+  const rvIdx = rv ? pages.indexOf(rv) : -1;
+  const hint = !tipo ? "Elige el tipo de documento antes de guardar" : !(sot.trim() || cliente.trim()) ? "Para guardar falta el cliente o la SOT: complétalo al cerrar esta vista" : "";
+  const reviewData = rv ? { thumb: rv.thumb, busy: rv.busy, index: rvIdx + 1, total: pages.length, filename: `${name || "hoja"}-${rvIdx + 1}.jpg`, canSave, saving: busy, hint, savedMsg: camMsg } : null;
+  const goPage = (d: number) => { if (!pages.length) return; setReviewId(pages[(Math.max(0, rvIdx) + d + pages.length) % pages.length].id); };
+  const dropPage = () => {
+    if (!rv) return;
+    const next = pages.length > 1 ? pages[rvIdx + 1 < pages.length ? rvIdx + 1 : rvIdx - 1].id : null;
+    remove(rv.id);
+    setReviewId(next);
+  };
   const lastThumb = [...pages].reverse().find((p) => p.thumb)?.thumb;
   return (
     <div className="space-y-2 pb-16">
@@ -187,13 +196,13 @@ export default function ScanPage() {
             <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-4 xl:grid-cols-6">
               {pages.map((p, i) => (
                 <div key={p.id} className="rounded border border-slate-200 p-1 dark:border-slate-700">
-                  <button className="relative block w-full" title="Ajustar" onClick={() => setEditing(p)}>
+                  <button className="relative block w-full" title="Ver la hoja" onClick={() => setReviewId(p.id)}>
                     <img src={p.thumb || p.url} alt={`Hoja ${i + 1}`} className="h-32 w-full rounded bg-white object-contain" />
                     {p.busy && <span className="absolute inset-0 flex items-center justify-center bg-white/60"><Spinner /></span>}
                     <span className="absolute left-1 top-1 rounded bg-black/60 px-1 text-[10px] text-white">{i + 1}</span>
                   </button>
                   <div className="mt-0.5 flex items-center justify-between text-[10px] text-slate-500">
-                    <span>{p.busy ? "…" : HOW[p.how] || ""}</span>
+                    <span>{p.busy ? "…" : HOW[p.how] || ""} <button className="underline" onClick={() => setEditing(p)}>ajustar</button></span>
                     <span className="flex gap-1"><button disabled={i === 0} onClick={() => move(i, -1)}>◀</button><button disabled={i === pages.length - 1} onClick={() => move(i, 1)}>▶</button><button className="text-red-500" onClick={() => remove(p.id)}>✕</button></span>
                   </div>
                 </div>
@@ -221,14 +230,20 @@ export default function ScanPage() {
       {cam && (
         <ScanCamera
           count={pages.length} lastThumb={lastThumb}
-          review={rv ? { thumb: rv.thumb, busy: rv.busy, index: pages.indexOf(rv) + 1, filename: `${name || "hoja"}-${pages.indexOf(rv) + 1}.jpg`, canSave, saving: busy, hint, savedMsg: camMsg } : null}
+          review={reviewData}
           onCapture={(f) => { const ids = addFiles([f]); if (ids[0] != null) setReviewId(ids[0]); }}
           onClose={() => { setCam(false); setReviewId(null); }}
           onRepeat={() => { if (rv) remove(rv.id); setReviewId(null); }}
-          onDelete={() => { if (rv) remove(rv.id); setReviewId(null); if (pages.length <= 1) setCam(false); }}
+          onDelete={dropPage}
           onNext={() => setReviewId(null)}
           onSave={() => void save()}
+          onView={() => { const l = pages[pages.length - 1]; if (l) setReviewId(l.id); }}
+          onPrevPage={() => goPage(-1)} onNextPage={() => goPage(1)}
         />
+      )}
+      {!cam && reviewData && (
+        <ReviewSheet fixed r={reviewData} onDelete={dropPage} onNext={() => setReviewId(null)} nextLabel="Cerrar" onSave={() => void save()}
+          onPrev={() => goPage(-1)} onForward={() => goPage(1)} onAdjust={() => { if (rv) { setReviewId(null); setEditing(rv); } }} />
       )}
       {editing && <ScanEditor file={editing.file} initial={editing.params} onClose={() => setEditing(null)} onApply={(pr) => { const pg = editing; setEditing(null); queue.current = queue.current.then(() => process(pg, pr, false)); }} />}
     </div>
