@@ -1,40 +1,114 @@
-import { api } from "../api/client";
+import { detectQuad, renderPage, sharpness } from "./docScan";
+import type { Quad, Raster } from "./docScan";
 
 export type Corners = number[][];
 export interface PageParams { rot: number; corners: Corners | null; crop: boolean; modo: string }
 
-/** Imagen girada `rot` grados (con la orientación de la cámara ya aplicada) y reducida: sirve para ajustar y para pedir la detección. */
-export async function rotatedBitmap(file: File, rot: number, max = 1000): Promise<{ canvas: HTMLCanvasElement; blob: Blob }> {
-  const bmp = await createImageBitmap(file, { imageOrientation: "from-image" });
-  const k = Math.min(1, max / Math.max(bmp.width, bmp.height));
-  const w = Math.round(bmp.width * k), h = Math.round(bmp.height * k);
+// ---- Web Worker (si el navegador no lo permite, se calcula en el mismo hilo)
+let worker: Worker | null | undefined;
+let seq = 1;
+const waiting = new Map<number, (v: any) => void>();
+function getWorker(): Worker | null {
+  if (worker !== undefined) return worker;
+  try {
+    worker = new Worker(new URL("./docScan.worker.ts", import.meta.url), { type: "module" });
+    worker.onmessage = (e) => { const f = waiting.get(e.data.id); if (f) { waiting.delete(e.data.id); f(e.data); } };
+    worker.onerror = () => { worker = null; waiting.forEach((f) => f({ error: "worker" })); waiting.clear(); };
+  } catch { worker = null; }
+  return worker;
+}
+function call<T>(msg: Record<string, unknown>, img: Raster): Promise<T> {
+  const w = getWorker();
+  if (!w) {
+    return new Promise((res) => setTimeout(() => {
+      if (msg.type === "detect") res({ quad: detectQuad(img), sharp: sharpness(img) } as T);
+      else res({ out: renderPage(img, (msg.quad as Quad) ?? null, (msg.rot as number) ?? 0, (msg.mode as string) ?? "color_doc", (msg.maxPx as number) ?? 2600) } as T);
+    }, 0));
+  }
+  return new Promise((res, rej) => {
+    const id = seq++;
+    waiting.set(id, (d) => (d.error ? rej(new Error(d.error)) : res(d as T)));
+    w.postMessage({ ...msg, id, img }, [img.data.buffer]);
+  });
+}
+
+// ---- decodificación
+type Src = ImageBitmap | HTMLVideoElement | HTMLCanvasElement;
+const sizeOf = (s: Src) => (s instanceof HTMLVideoElement ? [s.videoWidth, s.videoHeight] : [s.width, s.height]);
+
+/** Pasa cualquier fuente a píxeles RGBA con el lado mayor ≤ max, girada `rot` grados (múltiplos de 90). */
+export function toRaster(s: Src, max: number, rot = 0): Raster {
+  const [sw, sh] = sizeOf(s);
+  const k = Math.min(1, max / Math.max(sw, sh));
+  const w = Math.max(1, Math.round(sw * k)), h = Math.max(1, Math.round(sh * k));
   const turn = ((rot % 360) + 360) % 360;
   const c = document.createElement("canvas");
   c.width = turn % 180 ? h : w; c.height = turn % 180 ? w : h;
-  const g = c.getContext("2d")!;
+  const g = c.getContext("2d", { willReadFrequently: true })!;
   g.translate(c.width / 2, c.height / 2);
   g.rotate((turn * Math.PI) / 180);
-  g.drawImage(bmp, -w / 2, -h / 2, w, h);
+  g.drawImage(s, -w / 2, -h / 2, w, h);
+  const d = g.getImageData(0, 0, c.width, c.height);
+  return { data: d.data, w: c.width, h: c.height };
+}
+
+const canvasOf = (r: Raster): HTMLCanvasElement => {
+  const c = document.createElement("canvas");
+  c.width = r.w; c.height = r.h;
+  c.getContext("2d")!.putImageData(new ImageData(new Uint8ClampedArray(r.data), r.w, r.h), 0, 0);
+  return c;
+};
+const toBlob = (c: HTMLCanvasElement, q: number) => new Promise<Blob>((res, rej) => c.toBlob((b) => (b ? res(b) : rej(new Error("sin imagen"))), "image/jpeg", q));
+
+export const openBitmap = (b: Blob) => createImageBitmap(b, { imageOrientation: "from-image" });
+
+/** Imagen girada `rot` grados (con la orientación de la cámara ya aplicada) y reducida: sirve para ajustar la hoja. */
+export async function rotatedBitmap(file: File, rot: number, max = 1000): Promise<{ canvas: HTMLCanvasElement; blob: Blob }> {
+  const bmp = await openBitmap(file);
+  const r = toRaster(bmp, max, rot);
   bmp.close();
-  const blob = await new Promise<Blob>((res, rej) => c.toBlob((b) => (b ? res(b) : rej(new Error("sin imagen"))), "image/jpeg", 0.85));
-  return { canvas: c, blob };
+  const canvas = canvasOf(r);
+  return { canvas, blob: await toBlob(canvas, 0.85) };
 }
 
+/** Detecta la hoja en el propio dispositivo (sin red). */
 export async function detectCorners(blob: Blob): Promise<Corners | null> {
-  const fd = new FormData();
-  fd.append("file", blob, "p.jpg");
-  const r = await api.post<{ found: boolean; corners: Corners | null }>("/scan/detect", fd);
-  return r.data.found ? r.data.corners : null;
+  const bmp = await openBitmap(blob);
+  const r = toRaster(bmp, 360);
+  bmp.close();
+  return (await call<{ quad: Quad | null }>({ type: "detect" }, r)).quad;
 }
 
-/** Vista previa de cómo quedará la hoja (JPEG pequeño del servidor). */
+/** Detección en vivo sobre el video: devuelve esquinas y nitidez del cuadro. */
+export async function detectLive(v: HTMLVideoElement, max = 240): Promise<{ quad: Quad | null; sharp: number } | null> {
+  if (!v.videoWidth) return null;
+  return call<{ quad: Quad | null; sharp: number }>({ type: "detect" }, toRaster(v, max));
+}
+
+/** Pasa una hoja (ya girada, como la da rotatedBitmap) por el proceso completo y la devuelve como JPEG. */
+async function render(blob: Blob, p: PageParams, max: number, q: number): Promise<Blob> {
+  const bmp = await openBitmap(blob);
+  const r = toRaster(bmp, max);
+  bmp.close();
+  const quad = p.crop && p.modo !== "original" ? p.corners : null;
+  const out = (await call<{ out: Raster }>({ type: "render", quad, rot: 0, mode: p.modo, maxPx: max }, r)).out;
+  return toBlob(canvasOf(out), q);
+}
+
+/** Vista previa instantánea (JPEG pequeño). */
 export async function previewPage(blob: Blob, p: PageParams): Promise<{ url: string; how: string }> {
-  const fd = new FormData();
-  fd.append("file", blob, "p.jpg");
-  fd.append("corners", p.corners ? JSON.stringify(p.corners) : "");
-  fd.append("modo", p.modo);
-  fd.append("rot", "0");                 // el blob ya viene girado
-  fd.append("recortar", p.crop ? "true" : "false");
-  const r = await api.post<Blob>("/scan/preview", fd, { responseType: "blob" });
-  return { url: URL.createObjectURL(r.data), how: String(r.headers["x-crop"] || "") };
+  const b = await render(blob, p, 1000, 0.85);
+  const how = p.modo === "original" ? "original" : p.crop && p.corners ? "auto" : "ninguno";
+  return { url: URL.createObjectURL(b), how };
+}
+
+/** Hoja final en alta resolución: es lo que se guarda (lo que ves es lo que sale). Las esquinas están marcadas sobre la imagen ya girada `rot`. */
+export async function renderFinal(file: File, p: PageParams): Promise<File> {
+  const bmp = await openBitmap(file);
+  const r = toRaster(bmp, 3000, p.rot);
+  bmp.close();
+  const quad = p.crop && p.modo !== "original" ? p.corners : null;
+  const out = (await call<{ out: Raster }>({ type: "render", quad, rot: 0, mode: p.modo, maxPx: 2600 }, r)).out;
+  const b = await toBlob(canvasOf(out), 0.9);
+  return new File([b], file.name.replace(/\.\w+$/, "") + ".jpg", { type: "image/jpeg" });
 }

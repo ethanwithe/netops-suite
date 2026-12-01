@@ -43,6 +43,15 @@ export default function ScanEditor({ file, initial, onApply, onClose }: { file: 
     try { const r = await previewPage(blob, p); setPrev(r.url); } catch { setMsg("No se pudo mostrar la vista previa."); } finally { setBusy(false); }
   };
 
+  // vista previa en vivo: al mover una esquina o cambiar el filtro se recalcula sola (es local, no usa la red)
+  const ver = useRef(0);
+  useEffect(() => {
+    if (!blob) return;
+    const n = ++ver.current;
+    const t = window.setTimeout(() => { previewPage(blob, p).then((r) => { if (n === ver.current) setPrev(r.url); else URL.revokeObjectURL(r.url); }).catch(() => undefined); }, 220);
+    return () => window.clearTimeout(t);
+  }, [blob, p]);
+
   const pos = (e: React.PointerEvent) => {
     const r = box.current!.getBoundingClientRect();
     return [Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), Math.min(1, Math.max(0, (e.clientY - r.top) / r.height))];
@@ -86,7 +95,7 @@ export default function ScanEditor({ file, initial, onApply, onClose }: { file: 
           </div>
           <div className="flex flex-col items-center gap-2">
             <button className="btn-secondary text-xs" disabled={busy || !blob} onClick={() => void doPreview()}>Ver cómo quedará</button>
-            {prev ? <img src={prev} alt="Vista previa" className="max-h-[65vh] max-w-full rounded border border-slate-200" /> : <p className="text-xs text-slate-500">Arrastra las esquinas sobre los bordes de la hoja y pulsa «Ver cómo quedará».</p>}
+            {prev ? <img src={prev} alt="Vista previa" className="max-h-[65vh] max-w-full rounded border border-slate-200" /> : <p className="text-xs text-slate-500">Arrastra las esquinas sobre los bordes de la hoja: el resultado se actualiza solo.</p>}
           </div>
         </div>
         <div className="flex justify-end gap-2">

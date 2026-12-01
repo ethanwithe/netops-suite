@@ -5,7 +5,7 @@ import ScanCamera, { ReviewSheet } from "../components/ScanCamera";
 import ScanEditor from "../components/ScanEditor";
 import Spinner from "../components/Spinner";
 import type { ClientRecord } from "../store/clients";
-import { detectCorners, previewPage, rotatedBitmap } from "../utils/scanImage";
+import { detectCorners, previewPage, renderFinal, rotatedBitmap } from "../utils/scanImage";
 import type { PageParams } from "../utils/scanImage";
 
 interface Prefs { types: string[]; template: string; mode: string; formato: string; tokens: string[]; default_template: string }
@@ -109,8 +109,10 @@ export default function ScanPage() {
       const fd = new FormData();
       fd.append("tipo", tipo); fd.append("sot", sot); fd.append("cliente", cliente); fd.append("cid", cid); fd.append("proyecto", proyecto);
       fd.append("formato", formato); fd.append("modo", eff);
-      pages.forEach((p) => fd.append("files", p.file));
-      fd.append("params", JSON.stringify(pages.map((p) => ({ rot: p.params.rot, corners: p.params.crop ? p.params.corners : null, recortar: p.params.crop && p.params.modo !== "original", modo: p.params.modo }))));
+      // el recorte, el enderezado y el filtro se hacen aquí, en el dispositivo: lo que ves es lo que se guarda
+      const finals = await Promise.all(pages.map((p) => renderFinal(p.file, p.params)));
+      finals.forEach((f) => fd.append("files", f));
+      fd.append("params", JSON.stringify(finals.map(() => ({ rot: 0, corners: null, recortar: false, modo: "original" }))));
       if (prefs && (tpl !== prefs.template || formato !== prefs.formato || (!original && mode !== prefs.mode))) await savePrefs({ template: tpl, mode, formato });
       const r = await api.post<Saved>("/scan/save", fd, { timeout: 180000 });
       setDone(r.data);
@@ -125,8 +127,10 @@ export default function ScanPage() {
   const rv = reviewId != null ? pages.find((p) => p.id === reviewId) : undefined;
   const rvIdx = rv ? pages.indexOf(rv) : -1;
   const hint = !tipo ? "Elige el tipo de documento antes de guardar" : !(sot.trim() || cliente.trim()) ? "Para guardar falta el cliente o la SOT: complétalo al cerrar esta vista" : "";
-  const reviewData = rv ? { thumb: rv.thumb, busy: rv.busy, index: rvIdx + 1, total: pages.length, filename: `${name || "hoja"}-${rvIdx + 1}.jpg`, canSave, saving: busy, hint, savedMsg: camMsg } : null;
+  const reviewData = rv ? { thumb: rv.thumb, busy: rv.busy, index: rvIdx + 1, total: pages.length, filename: `${name || "hoja"}-${rvIdx + 1}.jpg`, canSave, saving: busy, hint, savedMsg: camMsg, modo: rv.params.modo } : null;
   const goPage = (d: number) => { if (!pages.length) return; setReviewId(pages[(Math.max(0, rvIdx) + d + pages.length) % pages.length].id); };
+  const setPageMode = (m: string) => { if (rv) queue.current = queue.current.then(() => process(rv, { ...rv.params, modo: m }, false)); };
+  const rotatePage = () => { if (rv) queue.current = queue.current.then(() => process(rv, { ...rv.params, rot: (rv.params.rot + 90) % 360, corners: null }, true)); };
   const dropPage = () => {
     if (!rv) return;
     const next = pages.length > 1 ? pages[rvIdx + 1 < pages.length ? rvIdx + 1 : rvIdx - 1].id : null;
@@ -276,12 +280,12 @@ export default function ScanPage() {
           onNext={() => setReviewId(null)}
           onSave={() => void save()}
           onView={() => { const l = pages[pages.length - 1]; if (l) setReviewId(l.id); }}
-          onPrevPage={() => goPage(-1)} onNextPage={() => goPage(1)}
+          onPrevPage={() => goPage(-1)} onNextPage={() => goPage(1)} onMode={setPageMode} onRotate={rotatePage}
         />
       )}
       {!cam && reviewData && (
         <ReviewSheet fixed r={reviewData} onDelete={dropPage} onNext={() => setReviewId(null)} nextLabel="Cerrar" onSave={() => void save()}
-          onPrev={() => goPage(-1)} onForward={() => goPage(1)} onAdjust={() => { if (rv) { setReviewId(null); setEditing(rv); } }} />
+          onPrev={() => goPage(-1)} onForward={() => goPage(1)} onMode={setPageMode} onRotate={rotatePage} onAdjust={() => { if (rv) { setReviewId(null); setEditing(rv); } }} />
       )}
       {editing && <ScanEditor file={editing.file} initial={editing.params} onClose={() => setEditing(null)} onApply={(pr) => { const pg = editing; setEditing(null); queue.current = queue.current.then(() => process(pg, pr, false)); }} />}
     </div>
