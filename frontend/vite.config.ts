@@ -3,6 +3,7 @@ import react from '@vitejs/plugin-react'
 
 export default defineConfig({
   plugins: [react()],
+  worker: { format: "es" },        // el worker del escáner carga el modelo con import() dinámico
   build: {
     target: "es2020",
     cssMinify: true,
