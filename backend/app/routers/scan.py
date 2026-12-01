@@ -146,24 +146,31 @@ async def save_scan(request: Request, tipo: str = Form(...), sot: str = Form("")
         per = json.loads(params) if params else []
     except ValueError:
         per = []
-    pages, hows = [], []
+    blobs = []
     for i, f in enumerate(files):
         data = await f.read()
         if len(data) > MAX_FILE:
             raise HTTPException(413, "Una hoja pesa demasiado (máximo 20 MB).")
         pp = per[i] if i < len(per) and isinstance(per[i], dict) else {}
+        blobs.append((f.filename, data, pp))
+
+    def one(item):
+        name, data, pp = item
         pmode = pp.get("modo") if pp.get("modo") in scan_docs.MODES else mode
         try:
             with Image.open(io.BytesIO(data)) as im:
                 im.load()
-                out, how = scan_docs.process_page(im, pmode, int(pp.get("rot") or 0), _corners(pp.get("corners") or []),
-                                                  auto=pp.get("recortar", True) is not False)
-                pages.append(out)
-                hows.append(how)
-        except HTTPException:
-            raise
+                return scan_docs.process_page(im, pmode, int(pp.get("rot") or 0), _corners(pp.get("corners") or []),
+                                              auto=pp.get("recortar", True) is not False)
         except Exception:  # noqa: BLE001
-            raise HTTPException(400, f"«{f.filename}» no es una imagen válida.")
+            raise HTTPException(400, f"«{name}» no es una imagen válida.")
+    # las hojas se procesan en paralelo (numpy y PIL sueltan el GIL): un acta de 6 hojas tarda lo de ~2
+    from concurrent.futures import ThreadPoolExecutor
+    from fastapi.concurrency import run_in_threadpool
+    with ThreadPoolExecutor(max_workers=min(4, max(1, len(blobs)))) as ex:
+        results = await run_in_threadpool(lambda: list(ex.map(one, blobs)))
+    pages = [r[0] for r in results]
+    hows = [r[1] for r in results]
 
     row = _client_for(db, user, request, sot, cliente, cid, proyecto)
     base = scan_docs.build_name(prefs["template"], {"tipo": tipo, "sot": norm_sot(sot), "cid": row.cid or cid,
