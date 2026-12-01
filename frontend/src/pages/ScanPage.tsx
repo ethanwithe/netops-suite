@@ -35,6 +35,9 @@ export default function ScanPage() {
   const [cam, setCam] = useState(false);
   const [reviewId, setReviewId] = useState<number | null>(null);   // hoja que se está viendo (dentro o fuera de la cámara)
   const [camMsg, setCamMsg] = useState("");
+  const [addingType, setAddingType] = useState(false);
+  const [showClient, setShowClient] = useState(true);
+  const [showOpts, setShowOpts] = useState(false);
   const seq = useRef(1);
   const eff = original ? "original" : mode;
 
@@ -131,86 +134,121 @@ export default function ScanPage() {
     setReviewId(next);
   };
   const lastThumb = [...pages].reverse().find((p) => p.thumb)?.thumb;
+  const clientLine = [cliente.trim(), sot.trim() && `SOT ${sot.trim()}`, cid.trim() && `CID ${cid.trim()}`].filter(Boolean).join(" · ");
+  const ico = "grid h-6 w-6 place-items-center rounded-full bg-black/55 text-[11px] text-white backdrop-blur disabled:opacity-30";
   return (
-    <div className="space-y-2 pb-16">
-      <div className="grid grid-cols-1 gap-2 lg:grid-cols-[340px_1fr]">
-        {/* ---------- datos (izquierda en pantallas grandes) ---------- */}
-        <div className="card space-y-2 !p-2.5">
+    <div className="mx-auto max-w-6xl space-y-2 pb-20">
+      <div className="grid grid-cols-1 gap-2 lg:grid-cols-[340px_1fr] lg:items-start">
+        {/* ---------- datos del documento ---------- */}
+        <div className="card space-y-2.5 !p-3">
+          {/* tipo: una sola fila deslizable */}
           <div>
-            <div className="mb-1 text-xs font-semibold text-slate-500">TIPO</div>
-            <div className="flex flex-wrap gap-1">
+            <div className="mb-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">Documento</div>
+            <div className="-mx-1 flex items-center gap-1.5 overflow-x-auto px-1 pb-1 [scrollbar-width:none]">
               {prefs.types.map((t) => (
-                <span key={t} className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs ${tipo === t ? "border-brand-600 bg-brand-600 text-white" : "border-slate-300"}`}>
+                <span key={t} className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-3 py-1 text-xs ${tipo === t ? "border-brand-600 bg-brand-600 text-white" : "border-slate-300"}`}>
                   <button onClick={() => setTipo(t)}>{t}</button>
-                  {prefs.types.length > 1 && <button className="opacity-60 hover:opacity-100" title="Quitar" onClick={() => void delType(t)}>×</button>}
+                  {tipo === t && prefs.types.length > 1 && <button className="opacity-70 hover:opacity-100" title="Quitar este tipo" onClick={() => void delType(t)}>×</button>}
                 </span>
               ))}
+              <button className="shrink-0 rounded-full border border-dashed border-slate-300 px-3 py-1 text-xs text-slate-500" onClick={() => setAddingType(!addingType)}>{addingType ? "Cancelar" : "+ Otro"}</button>
             </div>
-            <div className="mt-1 flex gap-1">
-              <input className="input !py-1 text-xs" placeholder="+ otro tipo" value={nuevoTipo} onChange={(e) => setNuevoTipo(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") void addType(); }} />
-              <button className="btn-secondary !px-2 !py-1 text-xs" disabled={!nuevoTipo.trim()} onClick={() => void addType()}>Agregar</button>
-            </div>
+            {addingType && (
+              <div className="mt-1 flex gap-1">
+                <input autoFocus className="input !py-1 text-sm" placeholder="Nombre del nuevo tipo" value={nuevoTipo} onChange={(e) => setNuevoTipo(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") void addType().then(() => setAddingType(false)); }} />
+                <button className="btn-primary !px-3 !py-1 text-xs" disabled={!nuevoTipo.trim()} onClick={() => void addType().then(() => setAddingType(false))}>Agregar</button>
+              </div>
+            )}
           </div>
+
+          {/* cliente: resumen en una línea; los campos se abren al tocar */}
           <div>
-            <div className="mb-1 flex items-center justify-between"><span className="text-xs font-semibold text-slate-500">CLIENTE</span><ClientPicker onPick={pick} /></div>
-            <div className="grid grid-cols-2 gap-1.5">
-              <input className="input !py-1 text-sm" placeholder="SOT (opcional)" value={sot} onChange={(e) => setSot(e.target.value)} />
-              <input className="input !py-1 text-sm" placeholder="CID (opcional)" value={cid} onChange={(e) => setCid(e.target.value)} />
-              <input className="input col-span-2 !py-1 text-sm" placeholder="Nombre del cliente" value={cliente} onChange={(e) => setCliente(e.target.value)} />
-            </div>
+            <div className="mb-1 flex items-center justify-between"><span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Cliente</span><ClientPicker onPick={(c) => { pick(c); setShowClient(false); }} /></div>
+            <button className="flex w-full items-center justify-between gap-2 rounded-lg bg-slate-100 px-3 py-1.5 text-left text-sm dark:bg-slate-800" onClick={() => setShowClient(!showClient)}>
+              <span className={`truncate ${clientLine ? "" : "text-slate-400"}`}>{clientLine || "Toca para escribir el cliente o la SOT"}</span>
+              <span className="shrink-0 text-xs text-brand-600">{showClient ? "listo" : "editar"}</span>
+            </button>
+            {showClient && (
+              <div className="mt-1.5 grid grid-cols-2 gap-1.5">
+                <input className="input !py-1 text-sm" placeholder="SOT (opcional)" value={sot} onChange={(e) => setSot(e.target.value)} />
+                <input className="input !py-1 text-sm" placeholder="CID (opcional)" value={cid} onChange={(e) => setCid(e.target.value)} />
+                <input className="input col-span-2 !py-1 text-sm" placeholder="Nombre del cliente" value={cliente} onChange={(e) => setCliente(e.target.value)} />
+              </div>
+            )}
           </div>
+
+          {/* nombre del archivo: una línea; el formato se cambia al tocar */}
           <div>
-            <div className="flex items-center justify-between text-xs"><span className="font-semibold text-slate-500">ARCHIVO</span>
-              <button className="text-brand-600 underline" onClick={() => setShowCfg(!showCfg)}>{showCfg ? "ocultar" : "cambiar formato"}</button></div>
-            <div className="break-all rounded bg-slate-100 px-2 py-1 font-mono text-xs dark:bg-slate-800">{name || "…"}{formato === "pdf" ? ".pdf" : ".jpg"}</div>
+            <button className="flex w-full items-center justify-between gap-2 text-left" onClick={() => setShowCfg(!showCfg)}>
+              <span className="min-w-0 truncate rounded bg-slate-100 px-2 py-1 font-mono text-[11px] dark:bg-slate-800">{name || "…"}{formato === "pdf" ? ".pdf" : ".jpg"}</span>
+              <span className="shrink-0 text-xs text-brand-600">{showCfg ? "ocultar" : "nombre"}</span>
+            </button>
             {showCfg && (
               <div className="mt-1 space-y-1 text-xs">
                 <input className="input !py-1" value={tpl} onChange={(e) => setTpl(e.target.value)} />
-                <div className="flex flex-wrap items-center gap-1">{prefs.tokens.map((t) => <button key={t} className="rounded border border-slate-300 px-1" onClick={() => setTpl((v) => `${v}${v && !v.endsWith("_") ? "_" : ""}{${t}}`)}>{`{${t}}`}</button>)}
+                <div className="flex flex-wrap items-center gap-1">{prefs.tokens.map((t) => <button key={t} className="rounded border border-slate-300 px-1.5 py-0.5" onClick={() => setTpl((v) => `${v}${v && !v.endsWith("_") ? "_" : ""}{${t}}`)}>{`{${t}}`}</button>)}
                   <button className="underline" onClick={() => setTpl(prefs.default_template)}>restablecer</button></div>
               </div>
             )}
           </div>
         </div>
 
-        {/* ---------- hojas (derecha) ---------- */}
-        <div className="card space-y-2 !p-2.5">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <button className="btn-primary !py-1.5 text-sm" onClick={() => setCam(true)}>📷 Escanear con cámara</button>
-            <label className="btn-secondary cursor-pointer !py-1.5 text-sm">Subir fotos<input className="hidden" type="file" accept="image/*" multiple onChange={(e) => { addFiles(Array.from(e.target.files || [])); e.target.value = ""; }} /></label>
-            <label className="btn-secondary cursor-pointer !py-1.5 text-sm sm:hidden">Foto del teléfono<input className="hidden" type="file" accept="image/*" capture="environment" onChange={(e) => { addFiles(Array.from(e.target.files || [])); e.target.value = ""; }} /></label>
-            {pages.length > 0 && <button className="text-xs text-slate-500 underline" onClick={() => { pages.forEach((p) => { URL.revokeObjectURL(p.url); if (p.thumb) URL.revokeObjectURL(p.thumb); }); setPages([]); }}>Quitar todas</button>}
-            <span className="ml-auto inline-flex overflow-hidden rounded border border-slate-300 text-xs">
-              <button className={`px-2.5 py-1 ${!original ? "bg-brand-600 text-white" : ""}`} onClick={() => toggleOriginal(false)}>Escaneado</button>
-              <button className={`px-2.5 py-1 ${original ? "bg-brand-600 text-white" : ""}`} onClick={() => toggleOriginal(true)}>Dejar original</button>
+        {/* ---------- hojas ---------- */}
+        <div className="card space-y-2.5 !p-3">
+          <div className="grid grid-cols-2 gap-2">
+            <button className="btn-primary flex items-center justify-center gap-1.5 !py-2.5 text-sm" onClick={() => setCam(true)}><span aria-hidden="true">📷</span>Escanear</button>
+            <label className="btn-secondary flex cursor-pointer items-center justify-center gap-1.5 !py-2.5 text-sm"><span aria-hidden="true">🖼</span>Subir fotos
+              <input className="hidden" type="file" accept="image/*" multiple onChange={(e) => { addFiles(Array.from(e.target.files || [])); e.target.value = ""; }} /></label>
+          </div>
+          <label className="block cursor-pointer text-center text-xs text-brand-600 underline sm:hidden">o tomar una foto con la cámara del teléfono
+            <input className="hidden" type="file" accept="image/*" capture="environment" onChange={(e) => { addFiles(Array.from(e.target.files || [])); e.target.value = ""; }} /></label>
+          <div className="flex items-center gap-2">
+            <span className="inline-flex flex-1 overflow-hidden rounded-lg border border-slate-300 text-xs">
+              <button className={`flex-1 px-2 py-1.5 ${!original ? "bg-brand-600 text-white" : ""}`} onClick={() => toggleOriginal(false)}>Escaneado</button>
+              <button className={`flex-1 px-2 py-1.5 ${original ? "bg-brand-600 text-white" : ""}`} onClick={() => toggleOriginal(true)}>Dejar original</button>
             </span>
+            <button className={`shrink-0 rounded-lg border px-2.5 py-1.5 text-xs ${showOpts ? "border-brand-600 text-brand-600" : "border-slate-300"}`} onClick={() => setShowOpts(!showOpts)} aria-expanded={showOpts}>⚙ Ajustes</button>
           </div>
-          <div className="flex flex-wrap items-center gap-2 text-xs">
-            <label className={original ? "opacity-40" : ""}>Mejora <select className="input !w-44 !py-0.5 text-xs" disabled={original} value={mode} onChange={(e) => changeMode(e.target.value)}>{MODES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>
-            <label>Formato <select className="input !w-28 !py-0.5 text-xs" value={formato} onChange={(e) => setFormato(e.target.value)}><option value="pdf">PDF</option><option value="imagen">Imágenes</option></select></label>
-            <span className="text-slate-500">{original ? "Se guarda la foto tal cual, sin recorte ni filtro." : "Recorta, endereza y quita arrugas y sombras."}</span>
-          </div>
-          {pages.length === 0 ? (
-            <button className="flex h-32 w-full items-center justify-center rounded border-2 border-dashed border-slate-300 text-sm text-slate-500" onClick={() => setCam(true)}>Toca para escanear la primera hoja</button>
-          ) : (
-            <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-4 xl:grid-cols-6">
-              {pages.map((p, i) => (
-                <div key={p.id} className="rounded border border-slate-200 p-1 dark:border-slate-700">
-                  <button className="relative block w-full" title="Ver la hoja" onClick={() => setReviewId(p.id)}>
-                    <img src={p.thumb || p.url} alt={`Hoja ${i + 1}`} className="h-32 w-full rounded bg-white object-contain" />
-                    {p.busy && <span className="absolute inset-0 flex items-center justify-center bg-white/60"><Spinner /></span>}
-                    <span className="absolute left-1 top-1 rounded bg-black/60 px-1 text-[10px] text-white">{i + 1}</span>
-                  </button>
-                  <div className="mt-0.5 flex items-center justify-between text-[10px] text-slate-500">
-                    <span>{p.busy ? "…" : HOW[p.how] || ""} <button className="underline" onClick={() => setEditing(p)}>ajustar</button></span>
-                    <span className="flex gap-1"><button disabled={i === 0} onClick={() => move(i, -1)}>◀</button><button disabled={i === pages.length - 1} onClick={() => move(i, 1)}>▶</button><button className="text-red-500" onClick={() => remove(p.id)}>✕</button></span>
-                  </div>
-                </div>
-              ))}
+          {showOpts && (
+            <div className="grid grid-cols-2 gap-2 rounded-lg bg-slate-50 p-2 text-xs dark:bg-slate-800/60">
+              <label className={original ? "opacity-40" : ""}><span className="mb-0.5 block text-slate-500">Mejora</span>
+                <select className="input !py-1 text-xs" disabled={original} value={mode} onChange={(e) => changeMode(e.target.value)}>{MODES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>
+              <label><span className="mb-0.5 block text-slate-500">Guardar como</span>
+                <select className="input !py-1 text-xs" value={formato} onChange={(e) => setFormato(e.target.value)}><option value="pdf">PDF (un solo archivo)</option><option value="imagen">Imágenes</option></select></label>
+              <p className="col-span-2 text-slate-500">{original ? "Se guarda la foto tal cual, sin recorte ni filtro." : "Recorta, endereza y quita arrugas y sombras."}</p>
             </div>
           )}
+          {pages.length === 0 ? (
+            <button className="flex h-28 w-full flex-col items-center justify-center gap-1 rounded-xl border-2 border-dashed border-slate-300 text-sm text-slate-500" onClick={() => setCam(true)}>
+              <span className="text-2xl" aria-hidden="true">📄</span>Toca para escanear la primera hoja
+            </button>
+          ) : (
+            <>
+              <div className="flex items-center justify-between text-xs text-slate-500">
+                <span>{pages.length} hoja{pages.length === 1 ? "" : "s"}</span>
+                <button className="underline" onClick={() => { pages.forEach((p) => { URL.revokeObjectURL(p.url); if (p.thumb) URL.revokeObjectURL(p.thumb); }); setPages([]); }}>Quitar todas</button>
+              </div>
+              <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-4 xl:grid-cols-5">
+                {pages.map((p, i) => (
+                  <div key={p.id} className="relative overflow-hidden rounded-lg border border-slate-200 bg-white dark:border-slate-700">
+                    <button className="block aspect-[3/4] w-full" title="Ver la hoja" onClick={() => setReviewId(p.id)}>
+                      <img src={p.thumb || p.url} alt={`Hoja ${i + 1}`} className="h-full w-full object-contain" />
+                    </button>
+                    {p.busy && <span className="pointer-events-none absolute inset-0 flex items-center justify-center bg-white/60"><Spinner /></span>}
+                    <span className="pointer-events-none absolute left-1 top-1 rounded bg-black/60 px-1.5 text-[10px] font-semibold text-white">{i + 1}</span>
+                    <button className={`${ico} absolute right-1 top-1`} aria-label="Quitar la hoja" onClick={() => remove(p.id)}>✕</button>
+                    <div className="absolute inset-x-0 bottom-0 flex items-center justify-between gap-1 bg-gradient-to-t from-black/60 to-transparent px-1 pb-1 pt-4">
+                      <button className={ico} disabled={i === 0} aria-label="Mover antes" onClick={() => move(i, -1)}>‹</button>
+                      <button className="rounded-full bg-black/55 px-2 py-0.5 text-[10px] text-white backdrop-blur" onClick={() => setEditing(p)}>✎ {p.busy ? "…" : HOW[p.how] || "Ajustar"}</button>
+                      <button className={ico} disabled={i === pages.length - 1} aria-label="Mover después" onClick={() => move(i, 1)}>›</button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
           {done && (
-            <div className="rounded border border-emerald-300 bg-emerald-50 p-2 text-xs dark:bg-emerald-950/30">
+            <div className="rounded-lg border border-emerald-300 bg-emerald-50 p-2 text-xs dark:bg-emerald-950/30">
               <b className="text-emerald-700">Guardado en la carpeta del cliente ({done.pages} hoja{done.pages === 1 ? "" : "s"})</b>
               {done.files.map((f) => <a key={f.filename} href={f.url} target="_blank" rel="noreferrer" className="block break-all text-brand-600 hover:underline">{f.filename} ({Math.round(f.bytes / 1024)} KB)</a>)}
             </div>
