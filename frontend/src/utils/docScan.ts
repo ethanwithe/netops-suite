@@ -459,8 +459,32 @@ function unsharp(chan: Float32Array, w: number, h: number, amount: number): Floa
   return out;
 }
 
+/** Franjas de borde (mesa, sombra del canto) que quedaron dentro del recorte: filas/columnas junto al borde cuyo papel es claramente más oscuro que el resto. */
+function borderBands(ratio: Float32Array, w: number, h: number): { t: number; b: number; l: number; r: number } {
+  const med = (a: number[]) => { a.sort((x, y) => x - y); return a[a.length >> 1]; };
+  const lineMed = (horizontal: boolean, i: number) => {
+    const v: number[] = [];
+    if (horizontal) for (let x = Math.round(w * 0.1); x < w * 0.9; x += 3) v.push(ratio[i * w + x]);
+    else for (let y = Math.round(h * 0.1); y < h * 0.9; y += 3) v.push(ratio[y * w + i]);
+    return med(v);
+  };
+  const walk = (horizontal: boolean, fromEnd: boolean) => {
+    const len = horizontal ? h : w, maxN = Math.round(len * 0.07);
+    let n = 0;
+    for (; n < maxN; n++) if (lineMed(horizontal, fromEnd ? len - 1 - n : n) >= 0.86) break;
+    return n >= maxN ? 0 : n;                      // si no aparece papel claro cerca, no se toca (no era una franja)
+  };
+  const pad = (n: number) => (n > 0 ? n + 3 : 0);
+  return { t: pad(walk(true, false)), b: pad(walk(true, true)), l: pad(walk(false, false)), r: pad(walk(false, true)) };
+}
+function whitenBands(out: Uint8ClampedArray, w: number, h: number, bd: { t: number; b: number; l: number; r: number }) {
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    if (y < bd.t || y >= h - bd.b || x < bd.l || x >= w - bd.r) { const o = (y * w + x) * 4; out[o] = out[o + 1] = out[o + 2] = 255; }
+  }
+}
+
 /** Filtros: color_doc (color mejorado) · documento (grises aplanado) · gris · bn · color/original (sin tocar). */
-export function enhance(src: Raster, mode: string): Raster {
+export function enhance(src: Raster, mode: string, clean = false): Raster {
   if (mode === "original" || mode === "color") return src;
   const { w, h, data } = src;
   const out = new Uint8ClampedArray(w * h * 4);
@@ -481,24 +505,29 @@ export function enhance(src: Raster, mode: string): Raster {
     return { data: out, w, h };
   }
   if (mode === "color_doc") {
-    const fl = ch.map((c0) => {
+    let ratioG: Float32Array | null = null;
+    const fl = ch.map((c0, ci) => {
       const c = denoise(c0, w, h);
       const bgc = paperLight(c, w, h);
       const f = new Float32Array(w * h);
-      for (let i = 0; i < f.length; i++) f[i] = levels(c[i] / Math.max(bgc[i], 1)) * 255;
+      if (ci === 1) ratioG = new Float32Array(w * h);
+      for (let i = 0; i < f.length; i++) { const r = c[i] / Math.max(bgc[i], 1); if (ratioG) ratioG[i] = r; f[i] = levels(r) * 255; }
       return unsharp(f, w, h, 0.4);
     });
     for (let i = 0, p = 0; i < w * h; i++, p += 4) { out[p] = fl[0][i]; out[p + 1] = fl[1][i]; out[p + 2] = fl[2][i]; out[p + 3] = 255; }
+    if (clean && ratioG) whitenBands(out, w, h, borderBands(ratioG, w, h));
     return { data: out, w, h };
   }
   const g = denoise(toGray(src), w, h), bgc = paperLight(g, w, h);        // documento / bn
   let f: Float32Array = new Float32Array(w * h);
-  for (let i = 0; i < f.length; i++) f[i] = levels(g[i] / Math.max(bgc[i], 1)) * 255;
+  const ratio = new Float32Array(w * h);
+  for (let i = 0; i < f.length; i++) { ratio[i] = g[i] / Math.max(bgc[i], 1); f[i] = levels(ratio[i]) * 255; }
   f = unsharp(f, w, h, 0.5);
   for (let i = 0, p = 0; i < w * h; i++, p += 4) {
     const v = mode === "bn" ? (f[i] > 150 ? 255 : 0) : f[i];
     out[p] = out[p + 1] = out[p + 2] = v; out[p + 3] = 255;
   }
+  if (clean) whitenBands(out, w, h, borderBands(ratio, w, h));
   return { data: out, w, h };
 }
 
@@ -507,5 +536,5 @@ export function renderPage(src: Raster, quad: Quad | null, rot: number, mode: st
   let img = quad && mode !== "original" ? warp(src, quad, maxPx) : src;
   if (Math.max(img.w, img.h) > maxPx) img = downscale(img, maxPx);
   img = rotate(img, rot);
-  return enhance(img, mode);
+  return enhance(img, mode, !!quad && mode !== "original");   // con recorte, se limpian las franjas de borde (mesa y sombra del canto)
 }
