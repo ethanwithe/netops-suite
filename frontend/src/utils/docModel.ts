@@ -2,48 +2,51 @@ import { orderCorners } from "./docScan";
 import type { Quad, Raster } from "./docScan";
 
 /**
- * Detector de esquinas con red neuronal (DocAligner, Apache-2.0, heatmaps de 4 esquinas), igual de robusto que los
- * escáneres comerciales: encuentra una hoja blanca sobre fondo blanco o con poca luz, algo que el método clásico (umbral
- * de brillo) no puede. El archivo del modelo se coloca en `public/models/docaligner.onnx`; si no está, el escáner usa
- * el método clásico y todo sigue funcionando.
+ * Detector de esquinas con red neuronal (DocAligner, Apache-2.0: 4 mapas de calor, uno por esquina). Encuentra una hoja
+ * blanca sobre fondo blanco o con poca luz, algo que el método clásico (umbral de brillo) no puede. El modelo es
+ * `public/models/docaligner.onnx` y el motor (WebAssembly) lo copia `scripts/copy-ort.mjs` a `public/ort/`.
+ *
+ * La carga arranca en segundo plano nada más abrir el escáner; mientras no esté lista (o si falla) se usa el método
+ * clásico, así la cámara nunca se queda esperando.
  */
 const SIZE = 256;
-let session: Promise<{ run: (f: Record<string, unknown>) => Promise<Record<string, { data: Float32Array; dims: number[] }>>; ort: any } | null> | null = null;
+type Sess = { run: (f: Record<string, unknown>) => Promise<Record<string, { data: Float32Array; dims: number[] }>>; ort: any };
+let sess: Sess | null = null;
+let loading: Promise<void> | null = null;
 
-function load() {
-  if (!session) {
-    session = (async () => {
-      try {
-        const base = (import.meta as unknown as { env?: { BASE_URL?: string } }).env?.BASE_URL || "/";
-        const r = await fetch(`${base}models/docaligner.onnx`);
-        const type = r.headers.get("content-type") || "";
-        if (!r.ok || type.includes("text/html")) return null;      // no hay modelo
-        const buf = new Uint8Array(await r.arrayBuffer());
-        const ort: any = await import("onnxruntime-web");
-        ort.env.wasm.numThreads = 1;
-        const s = await ort.InferenceSession.create(buf, { executionProviders: ["wasm"] });
-        return { run: (f: Record<string, unknown>) => s.run(f), ort };
-      } catch { return null; }
-    })();
-  }
-  return session;
+export function warmModel(): void {
+  if (loading) return;
+  loading = (async () => {
+    try {
+      const base = (import.meta as unknown as { env?: { BASE_URL?: string } }).env?.BASE_URL || "/";
+      const r = await fetch(`${base}models/docaligner.onnx`);
+      if (!r.ok || (r.headers.get("content-type") || "").includes("text/html")) return;      // no hay modelo
+      const buf = new Uint8Array(await r.arrayBuffer());
+      const ort: any = await import("onnxruntime-web/wasm");
+      ort.env.wasm.numThreads = 1;
+      ort.env.wasm.wasmPaths = `${new URL(`${base}ort/`, self.location.href).href}`;
+      const s = await ort.InferenceSession.create(buf, { executionProviders: ["wasm"], graphOptimizationLevel: "all" });
+      sess = { run: (f) => s.run(f), ort };
+    } catch { /* sin modelo: método clásico */ }
+  })();
 }
 
-export const modelAvailable = async () => !!(await load());
+export const modelReady = () => !!sess;
 
-/** Esquinas normalizadas según la red, [] si la red no ve ninguna hoja, o null si no hay modelo / falló. */
+/** Esquinas según la red; null si no ve ninguna hoja; undefined si el modelo aún no está listo o falló. */
 export async function detectWithModel(img: Raster): Promise<Quad | null | undefined> {
-  const m = await load();
+  warmModel();
+  const m = sess;
   if (!m) return undefined;
   try {
     const x = new Float32Array(3 * SIZE * SIZE), n = SIZE * SIZE;
     for (let y = 0; y < SIZE; y++) {
-      const fy = Math.min(img.h - 1, ((y + 0.5) * img.h) / SIZE - 0.5), y0 = Math.max(0, Math.floor(fy)), y1 = Math.min(img.h - 1, y0 + 1), ty = Math.max(0, fy - y0);
+      const fy = Math.min(img.h - 1, Math.max(0, ((y + 0.5) * img.h) / SIZE - 0.5)), y0 = Math.floor(fy), y1 = Math.min(img.h - 1, y0 + 1), ty = fy - y0;
       for (let xx = 0; xx < SIZE; xx++) {
-        const fx = Math.min(img.w - 1, ((xx + 0.5) * img.w) / SIZE - 0.5), x0 = Math.max(0, Math.floor(fx)), x1 = Math.min(img.w - 1, x0 + 1), tx = Math.max(0, fx - x0);
+        const fx = Math.min(img.w - 1, Math.max(0, ((xx + 0.5) * img.w) / SIZE - 0.5)), x0 = Math.floor(fx), x1 = Math.min(img.w - 1, x0 + 1), tx = fx - x0;
         for (let c = 0; c < 3; c++) {
           const v = (img.data[(y0 * img.w + x0) * 4 + c] * (1 - tx) + img.data[(y0 * img.w + x1) * 4 + c] * tx) * (1 - ty) + (img.data[(y1 * img.w + x0) * 4 + c] * (1 - tx) + img.data[(y1 * img.w + x1) * 4 + c] * tx) * ty;
-          x[(2 - c) * n + y * SIZE + xx] = v / 255;                // el modelo espera BGR, 0..1
+          x[c * n + y * SIZE + xx] = v / 255;                      // RGB, 0..1 (probado con fotos reales: da mapas de calor más fuertes que BGR)
         }
       }
     }
@@ -66,7 +69,7 @@ export async function detectWithModel(img: Raster): Promise<Quad | null | undefi
         }
         if (!best || c > best.c) best = { sx, sy, c };
       }
-      if (!best) return null;                                     // falta una esquina: no hay hoja completa
+      if (!best) return null;                                       // falta una esquina: no hay hoja completa
       pts.push([(best.sx / best.c + 0.5) / W, (best.sy / best.c + 0.5) / H]);
     }
     const q = orderCorners(pts);
