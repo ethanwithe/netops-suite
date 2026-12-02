@@ -8,7 +8,7 @@ import type { ScanPageItem } from "../components/ScanReview";
 import ScanSend from "../components/ScanSend";
 import Spinner from "../components/Spinner";
 import type { ClientRecord } from "../store/clients";
-import { detectCorners, previewPage, renderFinal, rotatedBitmap } from "../utils/scanImage";
+import { detectCorners, previewPage, renderFinal, rotatedBitmap, warmUp } from "../utils/scanImage";
 import type { PageParams } from "../utils/scanImage";
 
 interface Prefs { types: string[]; template: string; mode: string; formato: string; tokens: string[]; default_template: string }
@@ -37,10 +37,11 @@ export default function ScanPage() {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const seq = useRef(1);
-  const mode = prefs ? (prefs.mode === "original" ? "color_doc" : prefs.mode) : "color_doc";
+  const mode = prefs && prefs.mode !== "original" ? prefs.mode : "color_doc";
   const pagesRef = useRef<ScanPageItem[]>([]); pagesRef.current = pages;
   const queue = useRef<Promise<void>>(Promise.resolve());
 
+  useEffect(() => { warmUp(); }, []);
   useEffect(() => {
     api.get<Prefs>("/scan/prefs").then((r) => { setPrefs(r.data); setTpl(r.data.template); setFormato(r.data.formato); setTipo(r.data.types[0] || ""); })
       .catch((e) => setErr(apiErrorMessage(e, "No se pudo cargar la configuración.")));
@@ -150,14 +151,13 @@ export default function ScanPage() {
     } catch (e) { setErr(apiErrorMessage(e, "No se pudo subir el escaneo.")); } finally { setBusy(false); }
   };
 
-  if (!prefs) return <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black text-sm text-white">{err || <span className="inline-flex items-center gap-2"><Spinner />Abriendo el escáner…</span>}</div>;
   const thumbs = pages.map((p) => ({ id: p.id, src: p.thumb || p.url }));
   const pick = (c: ClientRecord) => { setSot(c.sot || ""); setCliente(c.nombre || ""); setCid(c.cid || ""); setProyecto(c.proy || ""); };
 
   return (
     <>
-      {stage === "cam" && (
-        <ScanCamera pages={thumbs} replacing={replaceId} onCapture={onCapture} onPick={onPick} onClose={replaceId != null ? () => { setReplaceId(null); setStage("review"); } : closeCamera}
+      {stage !== "send" && (        // la cámara queda abierta al revisar: volver a ella es instantáneo
+        <ScanCamera active={stage === "cam"} pages={thumbs} replacing={replaceId} onCapture={onCapture} onPick={onPick} onClose={replaceId != null ? () => { setReplaceId(null); setStage("review"); } : closeCamera}
           onOpen={(id) => { setIdx(Math.max(0, pages.findIndex((p) => p.id === id))); setStage("review"); }} onDone={() => { if (pages.length) { setIdx(pages.length - 1); setStage("review"); } }} />
       )}
       {stage === "review" && pages.length > 0 && (
@@ -165,7 +165,8 @@ export default function ScanPage() {
           onReplace={(id) => { setReplaceId(id); setStage("cam"); }} onDelete={dropPage} onAdd={() => setStage("cam")} onNext={() => setStage("send")} onDiscard={discard}
           onEdit={onEdit} onManual={(id) => setEditing(pages.find((p) => p.id === id) || null)} />
       )}
-      {stage === "send" && (
+      {stage === "send" && !prefs && <div className="fixed inset-0 z-[80] flex items-center justify-center bg-neutral-950 text-sm text-white">{err || <span className="inline-flex items-center gap-2"><Spinner />Cargando…</span>}</div>}
+      {stage === "send" && prefs && (
         <ScanSend
           s={{ tipo, types: prefs.types, tokens: prefs.tokens, defaultTpl: prefs.default_template, sot, cid, cliente, proyecto, autoName, fileName, touched, formato, carpeta, tpl, pages: pages.length, busy, err }}
           a={{

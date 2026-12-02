@@ -12,8 +12,8 @@ const Ic = ({ d, fill = false, size = 22 }: { d: string; fill?: boolean; size?: 
  * Cámara del escáner (como la de Drive): abre directo, marca la hoja con un contorno animado y dispara sola cuando
  * la hoja está quieta. Abajo: cargar imágenes de la galería, disparador y las hojas ya escaneadas en miniatura.
  */
-export default function ScanCamera({ pages, replacing, onCapture, onPick, onClose, onOpen, onDone }: {
-  pages: Thumb[]; replacing: number | null; onCapture: (f: File) => void; onPick: (files: File[]) => void;
+export default function ScanCamera({ active, pages, replacing, onCapture, onPick, onClose, onOpen, onDone }: {
+  active: boolean; pages: Thumb[]; replacing: number | null; onCapture: (f: File) => void; onPick: (files: File[]) => void;
   onClose: () => void; onOpen: (id: number) => void; onDone: () => void;
 }) {
   const video = useRef<HTMLVideoElement>(null);
@@ -34,11 +34,13 @@ export default function ScanCamera({ pages, replacing, onCapture, onPick, onClos
   const [hint, setHint] = useState("Apunta a la hoja");
   const [ready, setReady] = useState(false);
   const autoRef = useRef(auto); autoRef.current = auto;
+  const activeRef = useRef(active); activeRef.current = active;
+  useEffect(() => { if (active) { cooling.current = Date.now() + 1000; stable.current = 0; } }, [active]);
   const file = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     let alive = true;
-    navigator.mediaDevices?.getUserMedia({ video: { facingMode: { ideal: "environment" }, width: { ideal: 2560 }, height: { ideal: 1440 }, frameRate: { ideal: 30 } }, audio: false })
+    navigator.mediaDevices?.getUserMedia({ video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } }, audio: false })
       .then((s) => {
         if (!alive) { s.getTracks().forEach((t) => t.stop()); return; }
         stream.current = s;
@@ -66,7 +68,7 @@ export default function ScanCamera({ pages, replacing, onCapture, onPick, onClos
     if (err) return;
     const t = window.setInterval(async () => {
       const v = video.current;
-      if (busy.current || !v) return;
+      if (busy.current || !v || !activeRef.current) return;
       busy.current = true;
       try {
         const d = await detectLive(v, 224);
@@ -114,9 +116,9 @@ export default function ScanCamera({ pages, replacing, onCapture, onPick, onClos
     try { await tr?.applyConstraints({ advanced: [{ torch: !torch } as MediaTrackConstraintSet] }); setTorch(!torch); } catch { setTorchOk(false); }
   };
 
-  const round = "flex h-11 w-11 items-center justify-center rounded-full bg-black/45 backdrop-blur";
+  const round = "flex h-11 w-11 items-center justify-center rounded-full bg-black/45";
   return (
-    <div className="fixed inset-0 z-[80] flex flex-col bg-black text-white">
+    <div className="fixed inset-0 z-[80] flex flex-col bg-black text-white" style={active ? undefined : { display: "none" }}>
       <div className="relative min-h-0 flex-1">
         {err ? <div className="flex h-full items-center justify-center p-8 text-center text-sm text-white/80">{err}</div> : (
           <>
@@ -129,7 +131,7 @@ export default function ScanCamera({ pages, replacing, onCapture, onPick, onClos
         )}
         <div className="absolute inset-x-0 top-0 flex items-center justify-between gap-2 bg-gradient-to-b from-black/70 to-transparent p-3" style={{ paddingTop: "max(12px, env(safe-area-inset-top))" }}>
           <button aria-label="Cerrar el escáner" className={round} onClick={onClose}><Ic d="M6 6l12 12M18 6 6 18" /></button>
-          <span className="max-w-[55%] truncate rounded-full bg-black/55 px-3 py-1 text-xs backdrop-blur">{replacing != null ? "Reemplazando hoja" : hint}</span>
+          <span className="max-w-[55%] truncate rounded-full bg-black/55 px-3 py-1 text-xs">{replacing != null ? "Reemplazando hoja" : hint}</span>
           <span className="flex items-center gap-2">
             <button aria-label="Captura automática" aria-pressed={auto} title={auto ? "Captura automática: activada" : "Captura automática: desactivada"} className={`${round} ${auto ? "!bg-cyan-400 text-black" : ""}`} onClick={() => setAuto(!auto)}>
               <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round"><path d="M9 3h6M10 3v6L5 19a2 2 0 0 0 1.8 3h10.4A2 2 0 0 0 19 19l-5-10V3" /><path d="M7.5 15h9" /></svg>

@@ -4,10 +4,10 @@
   "version": "1.0.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
+    "dev": "node scripts/copy-ort.mjs && vite",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
-    "prebuild": "node scripts/fetch-pyodide.mjs",
+    "prebuild": "node scripts/fetch-pyodide.mjs && node scripts/copy-ort.mjs",
     "fetch-pyodide": "node scripts/fetch-pyodide.mjs"
   },
   "dependencies": {

@@ -17,6 +17,8 @@ function getWorker(): Worker | null {
   } catch { worker = null; }
   return worker;
 }
+/** Prepara el proceso de fondo (y el modelo) antes de la primera hoja. */
+export const warmUp = () => { getWorker(); };
 function call<T>(msg: Record<string, unknown>, img: Raster): Promise<T> {
   const w = getWorker();
   if (!w) {
