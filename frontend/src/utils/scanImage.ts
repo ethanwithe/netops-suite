@@ -133,7 +133,7 @@ export async function previewPage(blob: Blob, p: PageParams): Promise<{ url: str
 export async function processPage(file: File, params: PageParams, detect: boolean): Promise<{ params: PageParams; url: string; how: string }> {
   if (fast()) {
     try {
-      const r = await ask<{ params: PageParams; blob: Blob }>({ type: "page", blob: file, params, detect, preview: 900 });
+      const r = await ask<{ params: PageParams; blob: Blob }>({ type: "page", blob: file, params, detect, preview: 1600 });
       return { params: r.params, url: URL.createObjectURL(r.blob), how: r.params.modo === "original" ? "original" : r.params.crop && r.params.corners ? "auto" : "ninguno" };
     } catch { /* se usa el camino clásico */ }
   }

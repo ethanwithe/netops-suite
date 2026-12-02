@@ -507,22 +507,22 @@ export function enhance(src: Raster, mode: string, clean = false): Raster {
   if (mode === "color_doc") {
     let ratioG: Float32Array | null = null;
     const fl = ch.map((c0, ci) => {
-      const c = denoise(c0, w, h);
-      const bgc = paperLight(c, w, h);
+      const c = c0;                                   // el texto se mide sobre la foto sin suavizar (nítido)
+      const bgc = paperLight(denoise(c0, w, h), w, h);   // solo la luz del papel se calcula sobre la versión sin ruido
       const f = new Float32Array(w * h);
       if (ci === 1) ratioG = new Float32Array(w * h);
       for (let i = 0; i < f.length; i++) { const r = c[i] / Math.max(bgc[i], 1); if (ratioG) ratioG[i] = r; f[i] = levels(r) * 255; }
-      return unsharp(f, w, h, 0.4);
+      return unsharp(f, w, h, 0.9);
     });
     for (let i = 0, p = 0; i < w * h; i++, p += 4) { out[p] = fl[0][i]; out[p + 1] = fl[1][i]; out[p + 2] = fl[2][i]; out[p + 3] = 255; }
     if (clean && ratioG) whitenBands(out, w, h, borderBands(ratioG, w, h));
     return { data: out, w, h };
   }
-  const g = denoise(toGray(src), w, h), bgc = paperLight(g, w, h);        // documento / bn
+  const g = toGray(src), bgc = paperLight(denoise(g, w, h), w, h);        // documento / bn
   let f: Float32Array = new Float32Array(w * h);
   const ratio = new Float32Array(w * h);
   for (let i = 0; i < f.length; i++) { ratio[i] = g[i] / Math.max(bgc[i], 1); f[i] = levels(ratio[i]) * 255; }
-  f = unsharp(f, w, h, 0.5);
+  f = unsharp(f, w, h, 1.0);
   for (let i = 0, p = 0; i < w * h; i++, p += 4) {
     const v = mode === "bn" ? (f[i] > 150 ? 255 : 0) : f[i];
     out[p] = out[p + 1] = out[p + 2] = v; out[p + 3] = 255;
