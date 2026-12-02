@@ -37,6 +37,12 @@ export default function ScanCamera({ active, pages, replacing, onCapture, onPick
   const activeRef = useRef(active); activeRef.current = active;
   useEffect(() => { if (active) { cooling.current = Date.now() + 1000; stable.current = 0; } }, [active]);
   const file = useRef<HTMLInputElement>(null);
+  const good = useRef<{ q: Corners; t: number } | null>(null);   // última hoja confirmada (se mantiene un instante aunque se pierda)
+  const jumps = useRef(0);
+  const [zoom, setZoom] = useState(1);
+  const zoomRef = useRef(1);
+  const hwZoom = useRef<{ min: number; max: number } | null>(null);
+  const area = (q: Corners) => Math.abs(q.reduce((a, p, i) => a + p[0] * q[(i + 1) % 4][1] - q[(i + 1) % 4][0] * p[1], 0)) / 2;
 
   useEffect(() => {
     let alive = true;
@@ -44,11 +50,40 @@ export default function ScanCamera({ active, pages, replacing, onCapture, onPick
       .then((s) => {
         if (!alive) { s.getTracks().forEach((t) => t.stop()); return; }
         stream.current = s;
-        try { const caps = s.getVideoTracks()[0]?.getCapabilities?.() as (MediaTrackCapabilities & { torch?: boolean }) | undefined; if (!caps || caps.torch !== true) setTorchOk(false); } catch { setTorchOk(false); }
+        try {
+          const caps = s.getVideoTracks()[0]?.getCapabilities?.() as (MediaTrackCapabilities & { torch?: boolean; zoom?: { min: number; max: number } }) | undefined;
+          if (!caps || caps.torch !== true) setTorchOk(false);
+          if (caps?.zoom && caps.zoom.max > caps.zoom.min) hwZoom.current = { min: caps.zoom.min, max: caps.zoom.max };     // zoom real de la cámara
+        } catch { setTorchOk(false); }
         if (video.current) { video.current.srcObject = s; void video.current.play(); }
       })
       .catch(() => setErr("No se pudo abrir la cámara. Usa el botón de galería para cargar fotos."));
     return () => { alive = false; stream.current?.getTracks().forEach((t) => t.stop()); };
+  }, []);
+
+  /** Zoom real de la cámara si la tiene; si no, ampliación digital del cuadro (la página no se mueve ni se agranda). */
+  const applyZoom = (z0: number) => {
+    const hw = hwZoom.current;
+    const z = Math.min(hw ? hw.max : 4, Math.max(hw ? hw.min : 1, z0));
+    zoomRef.current = z; setZoom(z);
+    if (hw) void stream.current?.getVideoTracks()[0]?.applyConstraints({ advanced: [{ zoom: z } as MediaTrackConstraintSet] }).catch(() => undefined);
+    target.current = null; cur.current = null; prev.current = null; good.current = null; stable.current = 0;   // al cambiar el zoom se vuelve a buscar la hoja
+  };
+  const pts = useRef(new Map<number, { x: number; y: number }>());
+  const pinch = useRef(0);
+  const dist = () => { const a = [...pts.current.values()]; return a.length >= 2 ? Math.hypot(a[0].x - a[1].x, a[0].y - a[1].y) : 0; };
+  const onDown = (e: React.PointerEvent) => { pts.current.set(e.pointerId, { x: e.clientX, y: e.clientY }); if (pts.current.size === 2) pinch.current = dist(); };
+  const onMove = (e: React.PointerEvent) => {
+    if (!pts.current.has(e.pointerId)) return;
+    pts.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pts.current.size === 2 && pinch.current) { const d = dist(); applyZoom(zoomRef.current * (d / pinch.current)); pinch.current = d; }
+  };
+  const onUp = (e: React.PointerEvent) => { pts.current.delete(e.pointerId); pinch.current = 0; };
+  useEffect(() => {      // Safari: que el gesto de pellizco no agrande la página
+    const stop = (e: Event) => e.preventDefault();
+    document.addEventListener("gesturestart", stop as EventListener, { passive: false });
+    document.addEventListener("gesturechange", stop as EventListener, { passive: false });
+    return () => { document.removeEventListener("gesturestart", stop as EventListener); document.removeEventListener("gesturechange", stop as EventListener); };
   }, []);
 
   const ic = useRef<{ takePhoto: () => Promise<Blob> } | null>(null);
@@ -64,15 +99,17 @@ export default function ScanCamera({ active, pages, replacing, onCapture, onPick
     const grab = () => {
       const k = Math.min(1, 3000 / Math.max(v.videoWidth, v.videoHeight));
       const c = (canvas.current ||= document.createElement("canvas"));
-      c.width = Math.round(v.videoWidth * k); c.height = Math.round(v.videoHeight * k);
-      c.getContext("2d")!.drawImage(v, 0, 0, c.width, c.height);
+      const dz = hwZoom.current ? 1 : zoomRef.current;                 // zoom digital: se recorta el centro que se está viendo
+      const sw = v.videoWidth / dz, sh = v.videoHeight / dz;
+      c.width = Math.round(sw * k); c.height = Math.round(sh * k);
+      c.getContext("2d")!.drawImage(v, (v.videoWidth - sw) / 2, (v.videoHeight - sh) / 2, sw, sh, 0, 0, c.width, c.height);
       c.toBlob(done, "image/jpeg", 0.92);
     };
     // foto fija de la cámara a su máxima resolución (mucha más calidad que un cuadro del video); si tarda o falla, se usa el cuadro
     const track = stream.current?.getVideoTracks()[0];
     const IC = (window as unknown as { ImageCapture?: new (t: MediaStreamTrack) => { takePhoto: () => Promise<Blob> } }).ImageCapture;
     if (track && IC && !ic.current) { try { ic.current = new IC(track); } catch { ic.current = null; } }
-    if (!ic.current) { grab(); return; }
+    if (!ic.current || (!hwZoom.current && zoomRef.current > 1.01)) { grab(); return; }
     let finished = false;
     const timer = window.setTimeout(() => { if (!finished) { finished = true; grab(); } }, 2500);
     ic.current.takePhoto().then((b) => { if (finished) return; finished = true; window.clearTimeout(timer); done(b); })
@@ -89,18 +126,31 @@ export default function ScanCamera({ active, pages, replacing, onCapture, onPick
       try {
         const d = await detectLive(v, 224);
         if (!d) return;
-        let c = d.quad;
-        const p = prev.current;
-        const same = !!c && !!p && c.every((q, i) => Math.abs(q[0] - p[i][0]) + Math.abs(q[1] - p[i][1]) < 0.03);
-        const area = c ? Math.abs(c.reduce((a, q, i) => a + q[0] * c![(i + 1) % 4][1] - c![(i + 1) % 4][0] * q[1], 0)) / 2 : 0;
-        if (area < 0.2) c = null;                                   // una hoja ocupa buena parte del cuadro; lo demás es ruido
+        let c = d.quad && area(d.quad) >= 0.2 ? d.quad : null;       // una hoja ocupa buena parte del cuadro; lo demás es ruido
+        const now = Date.now(), g = good.current;
+        const near = (q: Corners, r: Corners, tol: number) => q.every((p, i) => Math.abs(p[0] - r[i][0]) + Math.abs(p[1] - r[i][1]) < tol);
+        if (c && g && !near(c, g.q, 0.25)) {                         // otra «hoja» muy distinta: se espera a que se repita antes de saltar
+          jumps.current += 1;
+          if (jumps.current < 3) c = null;
+        } else jumps.current = 0;
+        const same = !!c && !!prev.current && near(c, prev.current, 0.04);
         const soft = d.sharp < 6;
-        stable.current = c && same && !soft ? stable.current + 1 : 0;
-        prev.current = c;
+        if (c) {
+          // se queda fija en la hoja: la posición nueva se mezcla con la anterior (quita el temblor) y no se suelta por un movimiento pequeño
+          const base = g && near(c, g.q, 0.25) ? g.q : null;
+          const q: Corners = base ? c.map((p, i) => [base[i][0] * 0.4 + p[0] * 0.6, base[i][1] * 0.4 + p[1] * 0.6]) : c;
+          good.current = { q, t: now };
+          c = q;
+          stable.current = same && !soft ? stable.current + 1 : Math.max(0, stable.current - 1);
+          prev.current = c;
+        } else if (g && now - g.t < 1400) {                          // se perdió un momento: se mantiene el último contorno
+          c = g.q;
+          stable.current = Math.max(0, stable.current - 1);
+        } else { stable.current = 0; prev.current = null; good.current = null; }
         target.current = c;
         setHint(!c ? "Apunta a la hoja" : soft ? "Mantén firme el teléfono" : stable.current >= 2 ? (autoRef.current ? "Quieto… capturando" : "Listo para capturar") : "Hoja detectada");
         setReady(!!c && stable.current >= 2);
-        if (autoRef.current && c && stable.current >= 4 && Date.now() > cooling.current) shoot();
+        if (autoRef.current && c && d.quad && stable.current >= 4 && Date.now() > cooling.current) shoot();
       } catch { /* se sigue intentando */ } finally { busy.current = false; }
     }, 150);
     return () => window.clearInterval(t);
@@ -118,7 +168,8 @@ export default function ScanCamera({ active, pages, replacing, onCapture, onPick
           cur.current = cur.current ? cur.current.map((q, i) => [q[0] + (tg[i][0] - q[0]) * 0.35, q[1] + (tg[i][1] - q[1]) * 0.35]) : tg.map((q) => q.slice());
           const bw = v.clientWidth, bh = v.clientHeight, k = Math.min(bw / v.videoWidth, bh / v.videoHeight);
           const w = v.videoWidth * k, h = v.videoHeight * k, ox = (bw - w) / 2, oy = (bh - h) / 2;
-          el.setAttribute("points", cur.current.map(([x, y]) => `${(ox + x * w).toFixed(1)},${(oy + y * h).toFixed(1)}`).join(" "));
+          const dz = hwZoom.current ? 1 : zoomRef.current;
+          el.setAttribute("points", cur.current.map(([x, y]) => `${(bw / 2 + (ox + x * w - bw / 2) * dz).toFixed(1)},${(bh / 2 + (oy + y * h - bh / 2) * dz).toFixed(1)}`).join(" "));
         }
       }
       raf = requestAnimationFrame(tick);
@@ -135,13 +186,14 @@ export default function ScanCamera({ active, pages, replacing, onCapture, onPick
   const round = "flex h-11 w-11 items-center justify-center rounded-full bg-black/45";
   return (
     <div className="fixed inset-0 z-[80] flex flex-col bg-black text-white" style={active ? undefined : { display: "none" }}>
-      <div className="relative min-h-0 flex-1">
+      <div className="relative min-h-0 flex-1 overflow-hidden" style={{ touchAction: "none" }} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}>
         {err ? <div className="flex h-full items-center justify-center p-8 text-center text-sm text-white/80">{err}</div> : (
           <>
-            <video ref={video} playsInline muted autoPlay className="h-full w-full object-contain" />
+            <video ref={video} playsInline muted autoPlay className="h-full w-full object-contain" style={!hwZoom.current && zoom > 1 ? { transform: `scale(${zoom})` } : undefined} />
             <svg className="pointer-events-none absolute inset-0 h-full w-full">
               <polygon ref={poly} fill={ready ? "rgba(34,197,94,.22)" : "rgba(56,208,247,.16)"} stroke={ready ? "#22c55e" : "#38d0f7"} strokeWidth="3" strokeLinejoin="round" />
             </svg>
+            {zoom > 1.01 && <button className="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full bg-black/60 px-3 py-1 text-xs" onClick={() => applyZoom(1)} aria-label="Quitar el zoom">{zoom.toFixed(1)}× · restablecer</button>}
             {flash && <div className="absolute inset-0 bg-white/70" />}
           </>
         )}

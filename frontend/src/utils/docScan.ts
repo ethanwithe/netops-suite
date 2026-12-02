@@ -435,14 +435,22 @@ function paperLight(chan: Float32Array, w: number, h: number): Float32Array {
   return out;
 }
 
-const levels = (ratio: number) => Math.min(1, Math.max(0, (ratio - 0.42) / (0.90 - 0.42)));
+const levels = (ratio: number) => Math.min(1, Math.max(0, (ratio - 0.40) / (0.86 - 0.40)));
+
+/** Quita el ruido fino de la foto (sobre todo en poca luz) sin borrar los trazos: mezcla con un suavizado ligero. */
+function denoise(chan: Float32Array, w: number, h: number): Float32Array {
+  const bl = boxBlur(chan, w, h, 1, 1);
+  const out = new Float32Array(chan.length);
+  for (let i = 0; i < out.length; i++) { const d = chan[i] - bl[i]; out[i] = Math.abs(d) < 18 ? bl[i] * 0.6 + chan[i] * 0.4 : chan[i]; }   // bordes fuertes (texto) se conservan
+  return out;
+}
 
 function unsharp(chan: Float32Array, w: number, h: number, amount: number): Float32Array {
   const bl = boxBlur(chan, w, h, 1, 2);
   const out = new Float32Array(chan.length);
   for (let i = 0; i < out.length; i++) {
     const d = chan[i] - bl[i];
-    out[i] = Math.abs(d) < 2 ? chan[i] : Math.min(255, Math.max(0, chan[i] + amount * d));
+    out[i] = Math.abs(d) < 5 ? chan[i] : Math.min(255, Math.max(0, chan[i] + amount * d));
   }
   return out;
 }
@@ -469,19 +477,20 @@ export function enhance(src: Raster, mode: string): Raster {
     return { data: out, w, h };
   }
   if (mode === "color_doc") {
-    const fl = ch.map((c) => {
+    const fl = ch.map((c0) => {
+      const c = denoise(c0, w, h);
       const bgc = paperLight(c, w, h);
       const f = new Float32Array(w * h);
       for (let i = 0; i < f.length; i++) f[i] = levels(c[i] / Math.max(bgc[i], 1)) * 255;
-      return unsharp(f, w, h, 0.9);
+      return unsharp(f, w, h, 0.7);
     });
     for (let i = 0, p = 0; i < w * h; i++, p += 4) { out[p] = fl[0][i]; out[p + 1] = fl[1][i]; out[p + 2] = fl[2][i]; out[p + 3] = 255; }
     return { data: out, w, h };
   }
-  const g = toGray(src), bgc = paperLight(g, w, h);                      // documento / bn
+  const g = denoise(toGray(src), w, h), bgc = paperLight(g, w, h);        // documento / bn
   let f: Float32Array = new Float32Array(w * h);
   for (let i = 0; i < f.length; i++) f[i] = levels(g[i] / Math.max(bgc[i], 1)) * 255;
-  f = unsharp(f, w, h, 1.2);
+  f = unsharp(f, w, h, 1.0);
   for (let i = 0, p = 0; i < w * h; i++, p += 4) {
     const v = mode === "bn" ? (f[i] > 170 ? 255 : 0) : f[i];
     out[p] = out[p + 1] = out[p + 2] = v; out[p + 3] = 255;
