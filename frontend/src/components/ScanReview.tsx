@@ -24,10 +24,11 @@ const MEJORAR: [string, string, string][] = [["color_doc", "Automático", "Quita
 const FILTROS: [string, string][] = [["original", "Original"], ["color", "Color"], ["gris", "Grises"], ["bn", "B/N"], ["documento", "Documento"]];
 
 /** Hoja con zoom: pellizco con dos dedos o doble toque; al ampliar se arrastra con un dedo. La página no se agranda. */
-function ZoomImg({ src, alt }: { src: string; alt: string }) {
+function ZoomImg({ src, alt, onSwipe }: { src: string; alt: string; onSwipe: (dir: number) => void }) {
   const [t, setT] = useState({ z: 1, x: 0, y: 0 });
   const pts = useRef(new Map<number, { x: number; y: number }>());
-  const last = useRef({ d: 0, x: 0, y: 0, tap: 0 });
+  const last = useRef({ d: 0, x: 0, y: 0, tap: 0, moved: false, multi: false });
+  const zr = useRef(1); zr.current = t.z;
   const box = useRef<HTMLDivElement>(null);
   const clamp = (z: number, x: number, y: number) => {
     const w = box.current?.clientWidth || 0, h = box.current?.clientHeight || 0;
@@ -37,7 +38,9 @@ function ZoomImg({ src, alt }: { src: string; alt: string }) {
   const dist = () => { const a = [...pts.current.values()]; return a.length >= 2 ? Math.hypot(a[0].x - a[1].x, a[0].y - a[1].y) : 0; };
   const down = (e: React.PointerEvent) => {
     pts.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    last.current.d = dist(); last.current.x = e.clientX; last.current.y = e.clientY;
+    last.current.d = dist(); last.current.x = e.clientX; last.current.y = e.clientY; last.current.moved = false;
+    if (pts.current.size >= 2) last.current.multi = true;
+    try { (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); } catch { /* sin captura */ }
     if (pts.current.size === 1) {
       const now = Date.now();
       if (now - last.current.tap < 300) setT((p) => (p.z > 1 ? { z: 1, x: 0, y: 0 } : clamp(2.5, 0, 0)));      // doble toque
@@ -49,17 +52,30 @@ function ZoomImg({ src, alt }: { src: string; alt: string }) {
     if (!p) return;
     const dx = e.clientX - p.x, dy = e.clientY - p.y;
     pts.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    last.current.moved = true;
     if (pts.current.size >= 2) {
-      const d = dist();
-      if (last.current.d) setT((q) => clamp(Math.min(6, Math.max(1, q.z * (d / last.current.d))), q.x, q.y));
+      const d = dist(), prev = last.current.d;
       last.current.d = d;
-    } else if (t.z > 1) setT((q) => clamp(q.z, q.x + dx, q.y + dy));
+      if (prev > 0 && d > 0) { const ratio = d / prev; setT((q) => clamp(Math.min(6, Math.max(1, q.z * ratio)), q.x, q.y)); }   // separar los dedos = ampliar
+    } else if (zr.current > 1) setT((q) => clamp(q.z, q.x + dx, q.y + dy));
   };
-  const up = (e: React.PointerEvent) => { pts.current.delete(e.pointerId); last.current.d = 0; setT((q) => (q.z < 1.05 ? { z: 1, x: 0, y: 0 } : q)); };
+  const up = (e: React.PointerEvent) => {
+    const wasMulti = last.current.multi;
+    const sx = last.current.x, sy = last.current.y;
+    pts.current.delete(e.pointerId); last.current.d = 0;
+    if (pts.current.size === 0) {
+      last.current.multi = false;
+      if (!wasMulti && zr.current <= 1.02 && e.type === "pointerup") {          // un dedo con zoom 1×: deslizar cambia de hoja
+        const dx = e.clientX - sx, dy = e.clientY - sy;
+        if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) onSwipe(dx < 0 ? 1 : -1);
+      }
+    }
+    setT((q) => (q.z < 1.05 ? { z: 1, x: 0, y: 0 } : q));
+  };
   return (
-    <div ref={box} className="flex h-full w-full items-center justify-center overflow-hidden" style={{ touchAction: t.z > 1 ? "none" : "pan-x" }}
+    <div ref={box} className="flex h-full w-full items-center justify-center overflow-hidden" style={{ touchAction: "none" }}
       onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}>
-      <img src={src} alt={alt} draggable={false} className="max-h-full max-w-full select-none rounded bg-white object-contain shadow-lg"
+      <img src={src} alt={alt} draggable={false} className="max-h-full max-w-full select-none rounded bg-white object-contain"
         style={{ transform: `translate(${t.x}px, ${t.y}px) scale(${t.z})`, willChange: t.z > 1 ? "transform" : undefined }} />
     </div>
   );
@@ -93,12 +109,6 @@ export default function ScanReview({ pages, index, onIndex, onBack, onReplace, o
     const w = el.clientWidth;
     if (Math.abs(el.scrollLeft - index * w) > w / 2) { skip.current = true; el.scrollTo({ left: index * w, behavior: "smooth" }); window.setTimeout(() => { skip.current = false; }, 450); }
   }, [index, pages.length]);
-  const onScroll = () => {
-    const el = pager.current;
-    if (!el || skip.current) return;
-    const i = Math.round(el.scrollLeft / Math.max(1, el.clientWidth));
-    if (i !== index && i >= 0 && i < pages.length) onIndex(i);
-  };
   if (!cur) return null;
   const p = cur.params;
   const edit = (patch: Partial<PageParams>, detect = false) => onEdit(cur.id, patch, detect, all);
@@ -116,10 +126,10 @@ export default function ScanReview({ pages, index, onIndex, onBack, onReplace, o
       </div>
 
       {/* visor: se desliza a los lados entre hojas */}
-      <div ref={pager} onScroll={onScroll} className="flex min-h-0 flex-1 snap-x snap-mandatory overflow-x-auto [scrollbar-width:none]">
+      <div ref={pager} className="flex min-h-0 flex-1 overflow-hidden">
         {pages.map((pg, i) => (
           <div key={pg.id} className="relative flex h-full w-full shrink-0 snap-center items-center justify-center px-3">
-            <ZoomImg src={pg.thumb || pg.url} alt={`Hoja ${i + 1}`} />
+            <ZoomImg src={pg.thumb || pg.url} alt={`Hoja ${i + 1}`} onSwipe={(dir) => onIndex(Math.min(pages.length - 1, Math.max(0, i + dir)))} />
             {pg.busy && <span className="absolute inset-0 flex items-center justify-center"><span className="flex items-center gap-2 rounded-full bg-black/70 px-3 py-1.5 text-xs"><Spinner />Procesando…</span></span>}
           </div>
         ))}
