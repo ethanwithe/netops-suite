@@ -435,7 +435,7 @@ function paperLight(chan: Float32Array, w: number, h: number): Float32Array {
   return out;
 }
 
-const levels = (ratio: number) => Math.min(1, Math.max(0, (ratio - 0.44) / (0.92 - 0.44)));
+const levels = (ratio: number) => Math.min(1, Math.max(0, (ratio - 0.43) / (0.88 - 0.43)));
 
 /** Quita el ruido fino de la foto (sobre todo en poca luz) sin borrar los trazos: mezcla con un suavizado ligero. */
 function denoise(chan: Float32Array, w: number, h: number): Float32Array {
