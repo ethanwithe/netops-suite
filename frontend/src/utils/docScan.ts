@@ -435,13 +435,13 @@ function paperLight(chan: Float32Array, w: number, h: number): Float32Array {
   return out;
 }
 
-const levels = (ratio: number) => Math.min(1, Math.max(0, (ratio - 0.40) / (0.86 - 0.40)));
+const levels = (ratio: number) => Math.min(1, Math.max(0, (ratio - 0.44) / (0.92 - 0.44)));
 
 /** Quita el ruido fino de la foto (sobre todo en poca luz) sin borrar los trazos: mezcla con un suavizado ligero. */
 function denoise(chan: Float32Array, w: number, h: number): Float32Array {
   const bl = boxBlur(chan, w, h, 1, 1);
   const out = new Float32Array(chan.length);
-  for (let i = 0; i < out.length; i++) { const d = chan[i] - bl[i]; out[i] = Math.abs(d) < 18 ? bl[i] * 0.6 + chan[i] * 0.4 : chan[i]; }   // bordes fuertes (texto) se conservan
+  for (let i = 0; i < out.length; i++) { const d = chan[i] - bl[i]; out[i] = Math.abs(d) < 14 ? bl[i] * 0.5 + chan[i] * 0.5 : chan[i]; }   // bordes fuertes (texto) se conservan
   return out;
 }
 

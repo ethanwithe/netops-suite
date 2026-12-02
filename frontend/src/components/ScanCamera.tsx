@@ -35,7 +35,10 @@ export default function ScanCamera({ active, pages, replacing, onCapture, onPick
   const [ready, setReady] = useState(false);
   const autoRef = useRef(auto); autoRef.current = auto;
   const activeRef = useRef(active); activeRef.current = active;
-  useEffect(() => { if (active) { cooling.current = Date.now() + 1000; stable.current = 0; } }, [active]);
+  useEffect(() => {
+    if (active) { cooling.current = Date.now() + 1000; stable.current = 0; void video.current?.play().catch(() => undefined); }
+    else video.current?.pause();                     // al revisar hojas, el video se pausa: no gasta batería ni frena la pantalla
+  }, [active]);
   const file = useRef<HTMLInputElement>(null);
   const good = useRef<{ q: Corners; t: number } | null>(null);   // última hoja confirmada (se mantiene un instante aunque se pierda)
   const jumps = useRef(0);
@@ -161,7 +164,7 @@ export default function ScanCamera({ active, pages, replacing, onCapture, onPick
     let raf = 0;
     const tick = () => {
       const v = video.current, el = poly.current;
-      if (v && el && v.videoWidth) {
+      if (v && el && v.videoWidth && activeRef.current) {
         const tg = target.current;
         if (!tg) { cur.current = null; el.setAttribute("points", ""); }
         else {

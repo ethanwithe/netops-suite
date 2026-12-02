@@ -4,21 +4,23 @@ import type { Quad, Raster } from "./docScan";
 export type Corners = number[][];
 export interface PageParams { rot: number; corners: Corners | null; crop: boolean; modo: string }
 
-// ---- Web Worker (si el navegador no lo permite, se calcula en el mismo hilo)
-let worker: Worker | null | undefined;
+// ---- Web Workers (si el navegador no los permite, se calcula en el mismo hilo).
+// Dos procesos: uno solo para la detección en vivo y otro para las hojas, así procesar una foto nunca frena la cámara.
+const workers: Record<string, Worker | null | undefined> = {};
 let seq = 1;
 const waiting = new Map<number, (v: any) => void>();
-function getWorker(): Worker | null {
-  if (worker !== undefined) return worker;
+function getWorker(kind: "job" | "live" = "job"): Worker | null {
+  if (workers[kind] !== undefined) return workers[kind]!;
   try {
-    worker = new Worker(new URL("./docScan.worker.ts", import.meta.url), { type: "module" });
-    worker.onmessage = (e) => { const f = waiting.get(e.data.id); if (f) { waiting.delete(e.data.id); f(e.data); } };
-    worker.onerror = () => { worker = null; waiting.forEach((f) => f({ error: "worker" })); waiting.clear(); };
-  } catch { worker = null; }
-  return worker;
+    const w = new Worker(new URL("./docScan.worker.ts", import.meta.url), { type: "module" });
+    w.onmessage = (e) => { const f = waiting.get(e.data.id); if (f) { waiting.delete(e.data.id); f(e.data); } };
+    w.onerror = () => { workers[kind] = null; waiting.forEach((f) => f({ error: "worker" })); waiting.clear(); };
+    workers[kind] = w;
+  } catch { workers[kind] = null; }
+  return workers[kind]!;
 }
-/** Prepara el proceso de fondo (y el modelo) antes de la primera hoja. */
-export const warmUp = () => { getWorker(); };
+/** Prepara los procesos de fondo (y el modelo) antes de la primera hoja. */
+export const warmUp = () => { getWorker("job"); getWorker("live"); };
 function call<T>(msg: Record<string, unknown>, img: Raster): Promise<T> {
   const w = getWorker();
   if (!w) {
@@ -35,8 +37,8 @@ function call<T>(msg: Record<string, unknown>, img: Raster): Promise<T> {
 }
 
 const hasOff = typeof OffscreenCanvas !== "undefined" && typeof createImageBitmap !== "undefined";
-function ask<T>(msg: Record<string, unknown>, transfer: Transferable[] = []): Promise<T> {
-  const w = getWorker();
+function ask<T>(msg: Record<string, unknown>, transfer: Transferable[] = [], kind: "job" | "live" = "job"): Promise<T> {
+  const w = getWorker(kind);
   if (!w) return Promise.reject(new Error("sin worker"));
   return new Promise((res, rej) => {
     const id = seq++;
@@ -104,7 +106,7 @@ export async function detectLive(v: HTMLVideoElement, max = 240): Promise<{ quad
     try {
       const k = Math.min(1, max / Math.max(v.videoWidth, v.videoHeight));
       const bmp = await createImageBitmap(v, { resizeWidth: Math.round(v.videoWidth * k), resizeHeight: Math.round(v.videoHeight * k), resizeQuality: "low" });
-      return await ask<{ quad: Quad | null; sharp: number }>({ type: "live", bmp }, [bmp]);
+      return await ask<{ quad: Quad | null; sharp: number }>({ type: "live", bmp }, [bmp], "live");
     } catch { /* se usa el camino clásico */ }
   }
   return call<{ quad: Quad | null; sharp: number }>({ type: "detect" }, toRaster(v, max, 0, true));
@@ -131,7 +133,7 @@ export async function previewPage(blob: Blob, p: PageParams): Promise<{ url: str
 export async function processPage(file: File, params: PageParams, detect: boolean): Promise<{ params: PageParams; url: string; how: string }> {
   if (fast()) {
     try {
-      const r = await ask<{ params: PageParams; blob: Blob }>({ type: "page", blob: file, params, detect, preview: 1000 });
+      const r = await ask<{ params: PageParams; blob: Blob }>({ type: "page", blob: file, params, detect, preview: 900 });
       return { params: r.params, url: URL.createObjectURL(r.blob), how: r.params.modo === "original" ? "original" : r.params.crop && r.params.corners ? "auto" : "ninguno" };
     } catch { /* se usa el camino clásico */ }
   }
