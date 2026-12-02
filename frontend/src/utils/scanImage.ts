@@ -34,6 +34,18 @@ function call<T>(msg: Record<string, unknown>, img: Raster): Promise<T> {
   });
 }
 
+const hasOff = typeof OffscreenCanvas !== "undefined" && typeof createImageBitmap !== "undefined";
+function ask<T>(msg: Record<string, unknown>, transfer: Transferable[] = []): Promise<T> {
+  const w = getWorker();
+  if (!w) return Promise.reject(new Error("sin worker"));
+  return new Promise((res, rej) => {
+    const id = seq++;
+    waiting.set(id, (d) => (d.error ? rej(new Error(d.error)) : res(d as T)));
+    w.postMessage({ ...msg, id }, transfer);
+  });
+}
+const fast = () => hasOff && !!getWorker();
+
 // ---- decodificación
 type Src = ImageBitmap | HTMLVideoElement | HTMLCanvasElement;
 const sizeOf = (s: Src) => (s instanceof HTMLVideoElement ? [s.videoWidth, s.videoHeight] : [s.width, s.height]);
@@ -88,6 +100,13 @@ export async function detectCorners(blob: Blob): Promise<Corners | null> {
 /** Detección en vivo sobre el video: devuelve esquinas y nitidez del cuadro. */
 export async function detectLive(v: HTMLVideoElement, max = 240): Promise<{ quad: Quad | null; sharp: number } | null> {
   if (!v.videoWidth) return null;
+  if (fast()) {                                                   // el cuadro se reduce y se lee dentro del worker: la pantalla no se detiene
+    try {
+      const k = Math.min(1, max / Math.max(v.videoWidth, v.videoHeight));
+      const bmp = await createImageBitmap(v, { resizeWidth: Math.round(v.videoWidth * k), resizeHeight: Math.round(v.videoHeight * k), resizeQuality: "low" });
+      return await ask<{ quad: Quad | null; sharp: number }>({ type: "live", bmp }, [bmp]);
+    } catch { /* se usa el camino clásico */ }
+  }
   return call<{ quad: Quad | null; sharp: number }>({ type: "detect" }, toRaster(v, max, 0, true));
 }
 
@@ -108,8 +127,27 @@ export async function previewPage(blob: Blob, p: PageParams): Promise<{ url: str
   return { url: URL.createObjectURL(b), how };
 }
 
+/** Una hoja completa de una vez: decodifica, detecta la hoja si hace falta y arma la vista previa. Todo fuera del hilo de la pantalla. */
+export async function processPage(file: File, params: PageParams, detect: boolean): Promise<{ params: PageParams; url: string; how: string }> {
+  if (fast()) {
+    try {
+      const r = await ask<{ params: PageParams; blob: Blob }>({ type: "page", blob: file, params, detect, preview: 1000 });
+      return { params: r.params, url: URL.createObjectURL(r.blob), how: r.params.modo === "original" ? "original" : r.params.crop && r.params.corners ? "auto" : "ninguno" };
+    } catch { /* se usa el camino clásico */ }
+  }
+  const { blob } = await rotatedBitmap(file, params.rot, 1400);
+  const pr = detect && params.crop && !params.corners && params.modo !== "original" ? { ...params, corners: await detectCorners(blob) } : params;
+  return { params: pr, ...(await previewPage(blob, pr)) };
+}
+
 /** Hoja final en alta resolución: es lo que se guarda (lo que ves es lo que sale). Las esquinas están marcadas sobre la imagen ya girada `rot`. */
 export async function renderFinal(file: File, p: PageParams): Promise<File> {
+  if (fast()) {
+    try {
+      const r = await ask<{ blob: Blob }>({ type: "final", blob: file, params: p, max: 3000, quality: 0.92 });
+      return new File([r.blob], file.name.replace(/\.\w+$/, "") + ".jpg", { type: "image/jpeg" });
+    } catch { /* se usa el camino clásico */ }
+  }
   const bmp = await openBitmap(file);
   const r = toRaster(bmp, 3000, p.rot);
   bmp.close();

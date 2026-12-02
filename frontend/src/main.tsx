@@ -55,3 +55,14 @@ try {
 if (import.meta.env.PROD && "serviceWorker" in navigator && /^https?:$/.test(window.location.protocol)) {
   window.addEventListener("load", () => { navigator.serviceWorker.register("/sw.js").catch(() => undefined); });
 }
+
+// El escáner funciona sin conexión: con red y sin ahorro de datos, el modelo y su motor se guardan en el equipo (una sola vez).
+if (import.meta.env.PROD && "serviceWorker" in navigator && /^https?:$/.test(window.location.protocol)) {
+  window.addEventListener("load", () => {
+    const nav = navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } };
+    if (!navigator.onLine || nav.connection?.saveData || /(^|-)2g$/.test(nav.connection?.effectiveType || "")) return;
+    const go = () => { for (const f of ["models/docaligner.onnx", "ort/ort-wasm-simd-threaded.mjs", "ort/ort-wasm-simd-threaded.wasm"]) fetch(`/${f}`).catch(() => undefined); };
+    const ric = (window as unknown as { requestIdleCallback?: (f: () => void, o?: { timeout: number }) => void }).requestIdleCallback;
+    if (ric) ric(go, { timeout: 15000 }); else window.setTimeout(go, 8000);
+  });
+}

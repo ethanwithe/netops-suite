@@ -51,16 +51,32 @@ export default function ScanCamera({ active, pages, replacing, onCapture, onPick
     return () => { alive = false; stream.current?.getTracks().forEach((t) => t.stop()); };
   }, []);
 
+  const ic = useRef<{ takePhoto: () => Promise<Blob> } | null>(null);
+  const shooting = useRef(false);
   const shoot = () => {
     const v = video.current;
-    if (!v || !v.videoWidth) return;
-    const k = Math.min(1, 2600 / Math.max(v.videoWidth, v.videoHeight));
-    const c = (canvas.current ||= document.createElement("canvas"));
-    c.width = Math.round(v.videoWidth * k); c.height = Math.round(v.videoHeight * k);
-    c.getContext("2d")!.drawImage(v, 0, 0, c.width, c.height);
+    if (!v || !v.videoWidth || shooting.current) return;
+    shooting.current = true;
     setFlash(true); window.setTimeout(() => setFlash(false), 120);
     cooling.current = Date.now() + 1800; stable.current = 0;
-    c.toBlob((b) => { if (b) onCapture(new File([b], `hoja-${Date.now()}.jpg`, { type: "image/jpeg" })); }, "image/jpeg", 0.9);
+    const done = (b: Blob | null) => { shooting.current = false; if (b) onCapture(new File([b], `hoja-${Date.now()}.jpg`, { type: "image/jpeg" })); };
+    // cuadro del video (rápido): sirve de respaldo
+    const grab = () => {
+      const k = Math.min(1, 3000 / Math.max(v.videoWidth, v.videoHeight));
+      const c = (canvas.current ||= document.createElement("canvas"));
+      c.width = Math.round(v.videoWidth * k); c.height = Math.round(v.videoHeight * k);
+      c.getContext("2d")!.drawImage(v, 0, 0, c.width, c.height);
+      c.toBlob(done, "image/jpeg", 0.92);
+    };
+    // foto fija de la cámara a su máxima resolución (mucha más calidad que un cuadro del video); si tarda o falla, se usa el cuadro
+    const track = stream.current?.getVideoTracks()[0];
+    const IC = (window as unknown as { ImageCapture?: new (t: MediaStreamTrack) => { takePhoto: () => Promise<Blob> } }).ImageCapture;
+    if (track && IC && !ic.current) { try { ic.current = new IC(track); } catch { ic.current = null; } }
+    if (!ic.current) { grab(); return; }
+    let finished = false;
+    const timer = window.setTimeout(() => { if (!finished) { finished = true; grab(); } }, 2500);
+    ic.current.takePhoto().then((b) => { if (finished) return; finished = true; window.clearTimeout(timer); done(b); })
+      .catch(() => { if (finished) return; finished = true; window.clearTimeout(timer); ic.current = null; grab(); });
   };
 
   // detección en el dispositivo (sin red), en un hilo aparte: ~6 veces por segundo

@@ -99,7 +99,7 @@ self.addEventListener("fetch", (e) => {
     const hit = await cache.match(req);
     if (hit) return hit;
     const net = await fetch(req);
-    if (net.ok && (url.pathname.startsWith("/assets/") || url.pathname.startsWith("/pyodide/") || /\.(png|jpg|svg|webmanifest|woff2?)$/.test(url.pathname))) cache.put(req, net.clone());
+    if (net.ok && (url.pathname.startsWith("/assets/") || url.pathname.startsWith("/pyodide/") || url.pathname.startsWith("/models/") || url.pathname.startsWith("/ort/") || /\.(png|jpg|svg|webmanifest|woff2?)$/.test(url.pathname))) cache.put(req, net.clone());
     return net;
   })());
 });

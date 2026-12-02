@@ -8,7 +8,7 @@ import type { ScanPageItem } from "../components/ScanReview";
 import ScanSend from "../components/ScanSend";
 import Spinner from "../components/Spinner";
 import type { ClientRecord } from "../store/clients";
-import { detectCorners, previewPage, renderFinal, rotatedBitmap, warmUp } from "../utils/scanImage";
+import { processPage, renderFinal, warmUp } from "../utils/scanImage";
 import type { PageParams } from "../utils/scanImage";
 
 interface Prefs { types: string[]; template: string; mode: string; formato: string; tokens: string[]; default_template: string }
@@ -60,11 +60,8 @@ export default function ScanPage() {
   const process = async (pg: ScanPageItem, params: PageParams, detect: boolean) => {
     patch(pg.id, { busy: true });
     try {
-      const { blob } = await rotatedBitmap(pg.file, params.rot, 1400);
-      let pr = params;
-      if (detect && params.crop && !params.corners && params.modo !== "original") pr = { ...params, corners: await detectCorners(blob) };
-      const r = await previewPage(blob, pr);
-      setPages((all) => all.map((x) => { if (x.id !== pg.id) return x; if (x.thumb) URL.revokeObjectURL(x.thumb); return { ...x, params: pr, thumb: r.url, how: r.how, busy: false }; }));
+      const r = await processPage(pg.file, params, detect);
+      setPages((all) => all.map((x) => { if (x.id !== pg.id) return x; if (x.thumb) URL.revokeObjectURL(x.thumb); return { ...x, params: r.params, thumb: r.url, how: r.how, busy: false }; }));
     } catch { patch(pg.id, { busy: false }); }
   };
   const run = (id: number, change: Partial<PageParams>, detect: boolean) => {
