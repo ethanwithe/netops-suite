@@ -435,7 +435,11 @@ function paperLight(chan: Float32Array, w: number, h: number): Float32Array {
   return out;
 }
 
-const levels = (ratio: number) => Math.min(1, Math.max(0, (ratio - 0.43) / (0.88 - 0.43)));
+/** Curva suave: el fondo del papel sube a blanco y la tinta conserva sus tonos (no se aplasta a negro, así el texto fino y en negrita sigue legible). */
+const levels = (ratio: number) => {
+  const t = Math.min(1, Math.max(0, (ratio - 0.30) / (0.90 - 0.30)));
+  return t * t * (3 - 2 * t) * 0.3 + t * 0.7;          // mezcla lineal + S suave: contraste moderado
+};
 
 /** Quita el ruido fino de la foto (sobre todo en poca luz) sin borrar los trazos: mezcla con un suavizado ligero. */
 function denoise(chan: Float32Array, w: number, h: number): Float32Array {
@@ -482,7 +486,7 @@ export function enhance(src: Raster, mode: string): Raster {
       const bgc = paperLight(c, w, h);
       const f = new Float32Array(w * h);
       for (let i = 0; i < f.length; i++) f[i] = levels(c[i] / Math.max(bgc[i], 1)) * 255;
-      return unsharp(f, w, h, 0.7);
+      return unsharp(f, w, h, 0.4);
     });
     for (let i = 0, p = 0; i < w * h; i++, p += 4) { out[p] = fl[0][i]; out[p + 1] = fl[1][i]; out[p + 2] = fl[2][i]; out[p + 3] = 255; }
     return { data: out, w, h };
@@ -490,9 +494,9 @@ export function enhance(src: Raster, mode: string): Raster {
   const g = denoise(toGray(src), w, h), bgc = paperLight(g, w, h);        // documento / bn
   let f: Float32Array = new Float32Array(w * h);
   for (let i = 0; i < f.length; i++) f[i] = levels(g[i] / Math.max(bgc[i], 1)) * 255;
-  f = unsharp(f, w, h, 1.0);
+  f = unsharp(f, w, h, 0.5);
   for (let i = 0, p = 0; i < w * h; i++, p += 4) {
-    const v = mode === "bn" ? (f[i] > 170 ? 255 : 0) : f[i];
+    const v = mode === "bn" ? (f[i] > 150 ? 255 : 0) : f[i];
     out[p] = out[p + 1] = out[p + 2] = v; out[p + 3] = 255;
   }
   return { data: out, w, h };
