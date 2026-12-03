@@ -1,7 +1,7 @@
 name: backend-tests
 on:
   push:
-    branches: [offline-sync-1, ui-mejoras-4, ui-mejoras-5, ui-mejoras-6, ui-mejoras-7, ui-mejoras-8, ui-mejoras-9, ui-mejoras-10, ui-mejoras-11, ui-mejoras-12, ui-mejoras-13, ui-mejoras-14, ui-mejoras-15, ui-mejoras-16, ui-mejoras-17, ui-mejoras-18, ui-mejoras-19, ui-mejoras-20, ui-mejoras-21, ui-mejoras-22, ui-mejoras-23, ui-mejoras-24, ui-mejoras-25, ui-mejoras-26, ui-mejoras-27, ui-mejoras-28, ui-mejoras-29, ui-mejoras-30, ui-mejoras-31, ui-mejoras-32, ui-mejoras-35, ui-mejoras-37, ui-mejoras-38]
+    branches: [offline-sync-1, ui-mejoras-4, ui-mejoras-5, ui-mejoras-6, ui-mejoras-7, ui-mejoras-8, ui-mejoras-9, ui-mejoras-10, ui-mejoras-11, ui-mejoras-12, ui-mejoras-13, ui-mejoras-14, ui-mejoras-15, ui-mejoras-16, ui-mejoras-17, ui-mejoras-18, ui-mejoras-19, ui-mejoras-20, ui-mejoras-21, ui-mejoras-22, ui-mejoras-23, ui-mejoras-24, ui-mejoras-25, ui-mejoras-26, ui-mejoras-27, ui-mejoras-28, ui-mejoras-29, ui-mejoras-30, ui-mejoras-31, ui-mejoras-32, ui-mejoras-35, ui-mejoras-37, ui-mejoras-38, ui-mejoras-39]
   pull_request:
 jobs:
   pytest:
