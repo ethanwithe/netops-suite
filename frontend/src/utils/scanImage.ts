@@ -130,11 +130,11 @@ export async function previewPage(blob: Blob, p: PageParams): Promise<{ url: str
 }
 
 /** Una hoja completa de una vez: decodifica, detecta la hoja si hace falta y arma la vista previa. Todo fuera del hilo de la pantalla. */
-export async function processPage(file: File, params: PageParams, detect: boolean): Promise<{ params: PageParams; url: string; how: string }> {
+export async function processPage(file: File, params: PageParams, detect: boolean): Promise<{ params: PageParams; url: string; how: string; mp?: number }> {
   if (fast()) {
     try {
-      const r = await ask<{ params: PageParams; blob: Blob }>({ type: "page", blob: file, params, detect, preview: 900 });
-      return { params: r.params, url: URL.createObjectURL(r.blob), how: r.params.modo === "original" ? "original" : r.params.crop && r.params.corners ? "auto" : "ninguno" };
+      const r = await ask<{ params: PageParams; blob: Blob; srcW: number; srcH: number }>({ type: "page", blob: file, params, detect, preview: 1600 });
+      return { params: r.params, mp: (r.srcW * r.srcH) / 1e6, url: URL.createObjectURL(r.blob), how: r.params.modo === "original" ? "original" : r.params.crop && r.params.corners ? "auto" : "ninguno" };
     } catch { /* se usa el camino clásico */ }
   }
   const { blob } = await rotatedBitmap(file, params.rot, 1400);

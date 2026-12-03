@@ -355,7 +355,11 @@ export function warp(src: Raster, corners: Quad, maxPx = 2600): Raster {
   const dist = (a: number[], b: number[]) => Math.hypot(a[0] - b[0], a[1] - b[1]);
   let ow = Math.max(dist(q[0], q[1]), dist(q[3], q[2])), oh = Math.max(dist(q[0], q[3]), dist(q[1], q[2]));
   if (ow < 40 || oh < 40) return src;
-  const k = Math.min(1, maxPx / Math.max(ow, oh));
+  // proporción de hoja estándar: una foto en perspectiva estira el texto si se respetan los lados medidos; si se parece a A4 (o Carta) se usa la proporción exacta
+  const long = Math.max(ow, oh), short = Math.min(ow, oh), ratio = long / short;
+  const std = Math.abs(ratio - 1.4142) / 1.4142 < 0.1 ? 1.4142 : Math.abs(ratio - 1.2941) / 1.2941 < 0.04 ? 1.2941 : 0;
+  if (std) { if (ow >= oh) oh = ow / std; else ow = oh / std; }
+  const k = Math.min(2, maxPx / Math.max(ow, oh));              // fotos pequeñas se amplían (hasta 2×) con interpolación suave: el texto sale más liso y legible
   ow = Math.max(40, Math.round(ow * k)); oh = Math.max(40, Math.round(oh * k));
   const dst = [[0, 0], [ow, 0], [ow, oh], [0, oh]];
   const A: number[][] = [], B: number[] = [];
@@ -507,22 +511,22 @@ export function enhance(src: Raster, mode: string, clean = false): Raster {
   if (mode === "color_doc") {
     let ratioG: Float32Array | null = null;
     const fl = ch.map((c0, ci) => {
-      const c = denoise(c0, w, h);
-      const bgc = paperLight(c, w, h);
+      const c = c0;                                   // el texto se mide sobre la foto sin suavizar (nítido)
+      const bgc = paperLight(denoise(c0, w, h), w, h);   // solo la luz del papel se calcula sobre la versión sin ruido
       const f = new Float32Array(w * h);
       if (ci === 1) ratioG = new Float32Array(w * h);
       for (let i = 0; i < f.length; i++) { const r = c[i] / Math.max(bgc[i], 1); if (ratioG) ratioG[i] = r; f[i] = levels(r) * 255; }
-      return unsharp(f, w, h, 0.4);
+      return unsharp(f, w, h, 0.9);
     });
     for (let i = 0, p = 0; i < w * h; i++, p += 4) { out[p] = fl[0][i]; out[p + 1] = fl[1][i]; out[p + 2] = fl[2][i]; out[p + 3] = 255; }
     if (clean && ratioG) whitenBands(out, w, h, borderBands(ratioG, w, h));
     return { data: out, w, h };
   }
-  const g = denoise(toGray(src), w, h), bgc = paperLight(g, w, h);        // documento / bn
+  const g = toGray(src), bgc = paperLight(denoise(g, w, h), w, h);        // documento / bn
   let f: Float32Array = new Float32Array(w * h);
   const ratio = new Float32Array(w * h);
   for (let i = 0; i < f.length; i++) { ratio[i] = g[i] / Math.max(bgc[i], 1); f[i] = levels(ratio[i]) * 255; }
-  f = unsharp(f, w, h, 0.5);
+  f = unsharp(f, w, h, 1.0);
   for (let i = 0, p = 0; i < w * h; i++, p += 4) {
     const v = mode === "bn" ? (f[i] > 150 ? 255 : 0) : f[i];
     out[p] = out[p + 1] = out[p + 2] = v; out[p + 3] = 255;

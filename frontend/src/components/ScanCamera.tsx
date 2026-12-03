@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { detectLive } from "../utils/scanImage";
+import { detectLive, toRaster } from "../utils/scanImage";
+import { sharpness } from "../utils/docScan";
 import type { Corners } from "../utils/scanImage";
 
 export interface Thumb { id: number; src: string }
@@ -25,7 +26,6 @@ export default function ScanCamera({ active, pages, replacing, onCapture, onPick
   const prev = useRef<Corners | null>(null);
   const cooling = useRef(Date.now() + 1200);
   const busy = useRef(false);
-  const canvas = useRef<HTMLCanvasElement | null>(null);
   const [err, setErr] = useState("");
   const [auto, setAuto] = useState(true);
   const [flash, setFlash] = useState(false);
@@ -58,6 +58,7 @@ export default function ScanCamera({ active, pages, replacing, onCapture, onPick
           if (!caps || caps.torch !== true) setTorchOk(false);
           if (caps?.zoom && caps.zoom.max > caps.zoom.min) hwZoom.current = { min: caps.zoom.min, max: caps.zoom.max };     // zoom real de la cámara
         } catch { setTorchOk(false); }
+        void s.getVideoTracks()[0]?.applyConstraints({ advanced: [{ focusMode: "continuous" } as MediaTrackConstraintSet] }).catch(() => undefined);   // enfoque automático continuo
         if (video.current) { video.current.srcObject = s; void video.current.play(); }
       })
       .catch(() => setErr("No se pudo abrir la cámara. Usa el botón de galería para cargar fotos."));
@@ -98,25 +99,43 @@ export default function ScanCamera({ active, pages, replacing, onCapture, onPick
     setFlash(true); window.setTimeout(() => setFlash(false), 120);
     cooling.current = Date.now() + 1800; stable.current = 0;
     const done = (b: Blob | null) => { shooting.current = false; if (b) onCapture(new File([b], `hoja-${Date.now()}.jpg`, { type: "image/jpeg" })); };
-    // cuadro del video (rápido): sirve de respaldo
-    const grab = () => {
-      const k = Math.min(1, 3000 / Math.max(v.videoWidth, v.videoHeight));
-      const c = (canvas.current ||= document.createElement("canvas"));
-      const dz = hwZoom.current ? 1 : zoomRef.current;                 // zoom digital: se recorta el centro que se está viendo
-      const sw = v.videoWidth / dz, sh = v.videoHeight / dz;
-      c.width = Math.round(sw * k); c.height = Math.round(sh * k);
-      c.getContext("2d")!.drawImage(v, (v.videoWidth - sw) / 2, (v.videoHeight - sh) / 2, sw, sh, 0, 0, c.width, c.height);
-      c.toBlob(done, "image/jpeg", 0.92);
+    // respaldo: cuadros del video. Se toman 3 seguidos y se queda el más nítido (el pulso mueve la mano); si el video es de baja resolución se sube un instante a la máxima
+    const grab = async () => {
+      const tr = stream.current?.getVideoTracks()[0];
+      let boosted = false;
+      if (tr && v.videoWidth < 2400) {
+        try {
+          await tr.applyConstraints({ width: { ideal: 4032 }, height: { ideal: 3024 } });
+          boosted = true;
+          const t0 = Date.now();
+          while (v.videoWidth < 2400 && Date.now() - t0 < 900) await new Promise((r) => setTimeout(r, 60));
+          await new Promise((r) => setTimeout(r, 250));              // deja que enfoque y exposición se asienten
+        } catch { /* se queda con la resolución actual */ }
+      }
+      const dz = hwZoom.current ? 1 : zoomRef.current;
+      let best: HTMLCanvasElement | null = null, bestS = -1;
+      for (let n = 0; n < 3; n++) {
+        const k = Math.min(1, 4000 / Math.max(v.videoWidth, v.videoHeight));
+        const sw = v.videoWidth / dz, sh = v.videoHeight / dz;
+        const c = document.createElement("canvas");
+        c.width = Math.round(sw * k); c.height = Math.round(sh * k);
+        c.getContext("2d")!.drawImage(v, (v.videoWidth - sw) / 2, (v.videoHeight - sh) / 2, sw, sh, 0, 0, c.width, c.height);
+        const sc = sharpness(toRaster(c, 400));
+        if (sc > bestS) { best = c; bestS = sc; }
+        if (n < 2) await new Promise((r) => setTimeout(r, 90));
+      }
+      if (boosted && tr) void tr.applyConstraints({ width: { ideal: 1920 }, height: { ideal: 1080 } }).catch(() => undefined);
+      if (best) best.toBlob(done, "image/jpeg", 0.93); else done(null);
     };
     // foto fija de la cámara a su máxima resolución (mucha más calidad que un cuadro del video); si tarda o falla, se usa el cuadro
     const track = stream.current?.getVideoTracks()[0];
     const IC = (window as unknown as { ImageCapture?: new (t: MediaStreamTrack) => { takePhoto: () => Promise<Blob> } }).ImageCapture;
     if (track && IC && !ic.current) { try { ic.current = new IC(track); } catch { ic.current = null; } }
-    if (!ic.current || (!hwZoom.current && zoomRef.current > 1.01)) { grab(); return; }
+    if (!ic.current || (!hwZoom.current && zoomRef.current > 1.01)) { void grab(); return; }
     let finished = false;
-    const timer = window.setTimeout(() => { if (!finished) { finished = true; grab(); } }, 2500);
+    const timer = window.setTimeout(() => { if (!finished) { finished = true; void grab(); } }, 3500);
     ic.current.takePhoto().then((b) => { if (finished) return; finished = true; window.clearTimeout(timer); done(b); })
-      .catch(() => { if (finished) return; finished = true; window.clearTimeout(timer); ic.current = null; grab(); });
+      .catch(() => { if (finished) return; finished = true; window.clearTimeout(timer); ic.current = null; void grab(); });
   };
 
   // detección en el dispositivo (sin red), en un hilo aparte: ~6 veces por segundo

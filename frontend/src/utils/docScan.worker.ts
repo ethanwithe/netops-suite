@@ -54,12 +54,13 @@ self.onmessage = async (e: MessageEvent<Req>) => {
     } else if (m.type === "page") {
       // decodifica, detecta (si hace falta) y arma la vista previa de una hoja, todo en una sola pasada
       const bmp = await createImageBitmap(m.blob, { imageOrientation: "from-image" });
+      const srcW = bmp.width, srcH = bmp.height;
       const img = rasterOf(bmp, 1400, m.params.rot);
       bmp.close();
       let pr = m.params;
       if (m.detect && pr.crop && !pr.corners && pr.modo !== "original") pr = { ...pr, corners: await findQuad(downscale(img, 360)) };
       const out = renderPage(img, pr.crop && pr.modo !== "original" ? pr.corners : null, 0, pr.modo, m.preview);
-      post({ id: m.id, params: pr, blob: await jpeg(out, 0.85) });
+      post({ id: m.id, params: pr, blob: await jpeg(out, 0.88), srcW, srcH });
     } else {
       const bmp = await createImageBitmap(m.blob, { imageOrientation: "from-image" });
       const img = rasterOf(bmp, m.max, m.params.rot);
