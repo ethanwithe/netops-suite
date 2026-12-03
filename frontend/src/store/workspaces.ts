@@ -72,6 +72,8 @@ export interface WsApi {
   offline: boolean;
   status: { kind: "saving" | "saved" | "error" | "local"; at: string } | null;
   hasSot: boolean;
+  /** Aviso corto (sin preguntar) cuando se restauró o se conservó algo automáticamente. */
+  notice: string;
   /** Copias anteriores de esta ventana (para recuperar lo que se borró o se pisó por error). */
   versions: () => Promise<VersionInfo[]>;
   recover: (id: string) => Promise<void>;
@@ -140,6 +142,9 @@ export function useWorkspace(o: WsOptions): WsApi {
   const last = useRef("");
   const [lastS, setLastS] = useState("");
   const forceNext = useRef(false);
+  const [notice, setNotice] = useState("");
+  const initJson = useRef(json);          // cómo estaba la pantalla al abrir la ventana (vacía)
+  const ownSot = useRef("");              // SOT a la que pertenece lo que hay en pantalla
   const mark = (j: string) => { last.current = j; setLastS(j); };
   const auto = useAutosave();
   const modeRef = useRef(mode); modeRef.current = mode;
@@ -165,6 +170,25 @@ export function useWorkspace(o: WsOptions): WsApi {
     return () => { window.removeEventListener("online", bump); window.clearInterval(t); };
   }, [mode]);
 
+  // Sin preguntar: manda lo que estás haciendo en pantalla. Solo si la pantalla está vacía (recién abierta o recargada)
+  // o tiene mucho menos que lo guardado, se trae lo guardado/temporal. Lo que se pisa queda en «copias anteriores».
+  const screenWins = (otherLen: number) => {
+    const cur = jsonRef.current;
+    if (cur === initJson.current) return false;                      // no has tocado nada: pantalla vacía
+    if (ownSot.current && ownSot.current !== sotRef.current) return false; // es de otro cliente
+    return cur.length >= 0.8 * otherLen;                              // no es mucho menor que lo guardado
+  };
+  const takeSaved = (state: unknown, msg: string, force: boolean) => {
+    ref.current.apply(state);
+    if (force) { forceNext.current = true; mark(""); } else mark(JSON.stringify(state ?? {}));
+    ownSot.current = sotRef.current;
+    setNotice(msg); setConflict(null); setMode("free");
+  };
+  const keepScreen = (msg: string) => {
+    forceNext.current = true; mark(""); ownSot.current = sotRef.current;
+    setNotice(msg); setConflict(null); setMode("free");
+  };
+
   // 1) Al fijar la SOT: ¿hay algo guardado (o una copia temporal) para ella en esta ventana?
   useEffect(() => {
     if (!enabled || !sot) { setConflict(null); setMode("idle"); return; }
@@ -177,20 +201,23 @@ export function useWorkspace(o: WsOptions): WsApi {
         const { data } = await api.get<Saved>("/clients/workspace", { params: { sot, key: ref.current.key } });
         if (dead) return;
         const serverJson = JSON.stringify(data.state ?? {});
+        if (serverJson === jsonRef.current) { mark(jsonRef.current); ownSot.current = sot; void delDraft(sot, ref.current.key); setMode("free"); return; }
+        if (takePending(sot, ref.current.key)) { ref.current.apply(data.state); mark(serverJson); ownSot.current = sot; void delDraft(sot, ref.current.key); setMode("free"); return; }
         if (draft && draftJson !== serverJson && draftJson !== jsonRef.current) {
-          // Quedó algo sin subir de otra vez (cerraste, sin Internet...): tú decides con qué seguir.
-          setConflict({ ...data, temp: draft.state, tempAt: draft.at }); setMode("blocked"); return;
+          // Quedó algo sin subir (cerraste, sin Internet...): es lo último que hiciste.
+          if (screenWins(Math.max(draftJson.length, serverJson.length))) keepScreen("Se conservó lo que tenías en pantalla; lo anterior quedó en «Recuperar copias anteriores».");
+          else takeSaved(draft.state, "Se recuperó tu último trabajo de este equipo (lo que no se alcanzó a subir).", true);
+          return;
         }
-        if (serverJson === jsonRef.current) { mark(jsonRef.current); void delDraft(sot, ref.current.key); setMode("free"); }
-        else if (takePending(sot, ref.current.key)) { ref.current.apply(data.state); mark(serverJson); void delDraft(sot, ref.current.key); setMode("free"); }
-        else { setConflict(data); setMode("blocked"); }
+        if (screenWins(serverJson.length)) keepScreen("Se conservó lo que tenías en pantalla; lo anterior quedó en «Recuperar copias anteriores».");
+        else takeSaved(data.state, "Se cargó lo guardado de esta SOT.", false);
       } catch (e) {
         if (dead) return;
         const st = (e as { response?: { status?: number } })?.response?.status;
         if (st === 404) {
-          if (draft && draftJson !== jsonRef.current && draftJson !== "{}") {
-            setConflict({ sot, key: ref.current.key, label: ref.current.label, route: "", updated_at: "", state: {}, temp: draft.state, tempAt: draft.at });
-            setMode("blocked"); return;
+          if (draft && draftJson !== jsonRef.current && draftJson !== "{}" && !screenWins(draftJson.length)) {
+            takeSaved(draft.state, "Se recuperó tu último trabajo de este equipo (lo que no se alcanzó a subir).", true);
+            return;
           }
           setMode("free");
           // Sin nada guardado: se trae de «Datos de cliente» lo que esta ventana necesita.
@@ -204,9 +231,10 @@ export function useWorkspace(o: WsOptions): WsApi {
           // Sin conexión: se abre lo que haya guardado en ESTE equipo (pendiente de subir o descargado antes).
           const loc = await localWorkspace(sot, ref.current.key).catch(() => null);
           if (dead) return;
-          if (loc && JSON.stringify(loc.state ?? {}) !== jsonRef.current) {
-            setConflict({ sot, key: ref.current.key, label: loc.label || ref.current.label, route: loc.route, updated_at: "", state: loc.state, ...(loc.pending ? { tempAt: Date.now() } : {}) });
-            setMode("blocked");
+          const locJson = loc ? JSON.stringify(loc.state ?? {}) : "";
+          if (loc && locJson !== jsonRef.current) {
+            if (screenWins(locJson.length)) { forceNext.current = false; setMode("offline"); }
+            else { ref.current.apply(loc.state); mark(loc.pending ? "" : locJson); ownSot.current = sot; setNotice("Sin conexión: se abrió lo último guardado en este equipo."); setMode("offline"); }
           } else setMode("offline"); // todo queda guardado en este equipo y se sube solo al volver Internet
         }
       }
@@ -241,6 +269,7 @@ export function useWorkspace(o: WsOptions): WsApi {
       });
       forceNext.current = false;
       mark(snap);
+      ownSot.current = sotNow;
       if (jsonRef.current === snap) void delDraft(sotNow, cur.key);
       setStatus({ kind: "saved", at: new Date().toLocaleTimeString("es-PE", { hour: "2-digit", minute: "2-digit" }) });
       return true;
@@ -249,9 +278,12 @@ export function useWorkspace(o: WsOptions): WsApi {
       if (r?.status === 409 && r.data?.detail === "shrink") {
         // Lo que hay en pantalla tiene mucho menos que lo guardado: no se pisa sin preguntar.
         try {
+          // Casi no hay nada en pantalla comparado con lo guardado (p. ej. recién recargada): se trae lo guardado, sin preguntar.
           const { data } = await api.get<Saved>("/clients/workspace", { params: { sot: sotNow, key: cur.key } });
-          setConflict({ ...data, temp: JSON.parse(snap), tempAt: Date.now(), shrink: true });
-          setMode("blocked");
+          takeSaved(data.state, "La pantalla tenía mucho menos que lo guardado: se cargó lo guardado para no perder nada.", false);
+          void delDraft(sotNow, cur.key);
+          setStatus({ kind: "saved", at: new Date().toLocaleTimeString("es-PE", { hour: "2-digit", minute: "2-digit" }) });
+          return true;
         } catch { /* se reintenta */ }
         setStatus({ kind: "error", at: "" });
         return false;
@@ -362,6 +394,7 @@ export function useWorkspace(o: WsOptions): WsApi {
     offline: mode === "offline",
     status,
     hasSot: !!sot,
+    notice,
     versions: () => api.get<VersionInfo[]>("/clients/workspace-versions", { params: { sot, key: ref.current.key } }).then((r) => r.data),
     recover: async (vid: string) => {
       const { data } = await api.post<Saved>(`/clients/workspace-versions/${vid}/restore`);
