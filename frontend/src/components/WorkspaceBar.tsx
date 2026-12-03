@@ -47,6 +47,7 @@ export default function WorkspaceBar({ ws }: { ws: WsApi }) {
       </label>
       <button type="button" className="btn-secondary !px-2.5 !py-1 text-xs" disabled={!ws.hasSot} onClick={() => void ws.save()}>Guardar</button>
       <button type="button" className="btn-secondary !px-2.5 !py-1 text-xs" onClick={() => void ws.clear()} title="Vacía la pantalla para otro cliente; lo guardado no se borra">Limpiar</button>
+      {ws.notice && <p className="text-[11px] text-sky-700" role="status">ℹ {ws.notice}</p>}
       <p className={`text-[11px] ${ws.offline || ws.status?.kind === "error" ? "text-amber-600" : ws.dirty && !ws.autosave ? "font-medium text-amber-600" : "text-slate-500"}`} aria-live="polite">☁ {txt}</p>
       {ws.hasSot && <Versions ws={ws} />}
     </div>

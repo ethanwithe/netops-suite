@@ -37,7 +37,12 @@ export default function ScanCamera({ active, pages, replacing, onCapture, onPick
   const activeRef = useRef(active); activeRef.current = active;
   useEffect(() => {
     if (active) { cooling.current = Date.now() + 1000; stable.current = 0; void video.current?.play().catch(() => undefined); }
-    else video.current?.pause();                     // al revisar hojas, el video se pausa: no gasta batería ni frena la pantalla
+    else {
+      video.current?.pause();                        // al revisar hojas, el video se pausa: no gasta batería ni frena la pantalla
+      const tr = stream.current?.getVideoTracks()[0];
+      void tr?.applyConstraints({ advanced: [{ torch: false } as MediaTrackConstraintSet] }).catch(() => undefined);   // y el flash se apaga
+      setTorch(false);
+    }
   }, [active]);
   const file = useRef<HTMLInputElement>(null);
   const good = useRef<{ q: Corners; t: number } | null>(null);   // última hoja confirmada (se mantiene un instante aunque se pierda)
