@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import Spinner from "./Spinner";
 import type { PageParams } from "../utils/scanImage";
 
-export interface ScanPageItem { id: number; file: File; url: string; params: PageParams; thumb: string; how: string; busy: boolean }
+export interface ScanPageItem { id: number; file: File; url: string; params: PageParams; thumb: string; how: string; busy: boolean; mp?: number }
 
 const Ic = ({ d, size = 22 }: { d: string; size?: number }) => (
   <svg viewBox="0 0 24 24" width={size} height={size} fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round"><path d={d} /></svg>
@@ -121,7 +121,8 @@ export default function ScanReview({ pages, index, onIndex, onBack, onReplace, o
     <div className="fixed inset-0 z-[80] flex flex-col bg-neutral-950 text-white">
       <div className="flex items-center justify-between p-3" style={{ paddingTop: "max(12px, env(safe-area-inset-top))" }}>
         <button aria-label="Volver a la cámara" className="flex h-10 w-10 items-center justify-center rounded-full bg-white/10" onClick={onBack}><Ic d={ICON.close} /></button>
-        <b className="text-sm">Hoja {Math.min(index, pages.length - 1) + 1} de {pages.length}</b>
+        <span className="text-center"><b className="block text-sm">Hoja {Math.min(index, pages.length - 1) + 1} de {pages.length}</b>
+          {cur.mp != null && <span className={`block text-[10px] ${cur.mp < 2.5 ? "text-amber-300" : "text-white/50"}`}>{cur.mp.toFixed(1)} MP{cur.mp < 2.5 ? " · resolución baja: acércate y usa buena luz" : ""}</span>}</span>
         <a aria-label="Descargar esta hoja" className={`flex h-10 w-10 items-center justify-center rounded-full bg-white/10 ${cur.thumb ? "" : "pointer-events-none opacity-40"}`} href={cur.thumb} download={`hoja-${index + 1}.jpg`}><Ic d={ICON.down} /></a>
       </div>
 

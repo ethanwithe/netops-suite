@@ -355,7 +355,11 @@ export function warp(src: Raster, corners: Quad, maxPx = 2600): Raster {
   const dist = (a: number[], b: number[]) => Math.hypot(a[0] - b[0], a[1] - b[1]);
   let ow = Math.max(dist(q[0], q[1]), dist(q[3], q[2])), oh = Math.max(dist(q[0], q[3]), dist(q[1], q[2]));
   if (ow < 40 || oh < 40) return src;
-  const k = Math.min(1, maxPx / Math.max(ow, oh));
+  // proporción de hoja estándar: una foto en perspectiva estira el texto si se respetan los lados medidos; si se parece a A4 (o Carta) se usa la proporción exacta
+  const long = Math.max(ow, oh), short = Math.min(ow, oh), ratio = long / short;
+  const std = Math.abs(ratio - 1.4142) / 1.4142 < 0.1 ? 1.4142 : Math.abs(ratio - 1.2941) / 1.2941 < 0.04 ? 1.2941 : 0;
+  if (std) { if (ow >= oh) oh = ow / std; else ow = oh / std; }
+  const k = Math.min(2, maxPx / Math.max(ow, oh));              // fotos pequeñas se amplían (hasta 2×) con interpolación suave: el texto sale más liso y legible
   ow = Math.max(40, Math.round(ow * k)); oh = Math.max(40, Math.round(oh * k));
   const dst = [[0, 0], [ow, 0], [ow, oh], [0, oh]];
   const A: number[][] = [], B: number[] = [];

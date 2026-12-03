@@ -61,7 +61,7 @@ export default function ScanPage() {
     patch(pg.id, { busy: true });
     try {
       const r = await processPage(pg.file, params, detect);
-      setPages((all) => all.map((x) => { if (x.id !== pg.id) return x; if (x.thumb) URL.revokeObjectURL(x.thumb); return { ...x, params: r.params, thumb: r.url, how: r.how, busy: false }; }));
+      setPages((all) => all.map((x) => { if (x.id !== pg.id) return x; if (x.thumb) URL.revokeObjectURL(x.thumb); return { ...x, params: r.params, thumb: r.url, how: r.how, mp: r.mp ?? x.mp, busy: false }; }));
     } catch { patch(pg.id, { busy: false }); }
   };
   const run = (id: number, change: Partial<PageParams>, detect: boolean) => {
