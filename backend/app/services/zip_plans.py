@@ -22,6 +22,25 @@ def safe_name(text: str, fallback: str = "foto", limit: int = 80) -> str:
     return (t[:limit].strip(" .") or fallback)
 
 
+def short_name(text: str, fallback: str = "foto", limit: int = 32) -> str:
+    """Nombre corto para archivos: sin espacios (unidos con guion bajo: «serie router» -> «serie_router») y recortado,
+    para que no choque con el límite de ruta de Windows al descargar o descomprimir."""
+    t = clean_part(text).replace("/", "-")
+    orig = bool(re.search(r"\(\s*original\s*\)\s*$", t, re.I))
+    t = re.sub(r"\s*\((?:original|editada|sin editar)\)\s*$", "", t, flags=re.I)
+    t = re.sub(r"\s+", "_", t.strip()).strip("._-")
+    if len(t) > limit:
+        cut = t[:limit]
+        t = (cut.rsplit("_", 1)[0] if "_" in cut[limit // 2:] else cut).strip("._-")
+    return (t or fallback) + ("_orig" if orig else "")
+
+
+def lado_label(lado: Optional[str]) -> str:
+    """Id de la opción de la foto («cliente», «site»…) -> nombre de la carpeta, ya con guiones bajos."""
+    l = str(lado or "")
+    return LADOS.get(l, l.replace("_", " ").title()) if l else ""
+
+
 def write_zip(out_path: str, entries: list) -> None:
     """entries: [(nombre dentro del zip, ruta de archivo | bytes)]"""
     with zipfile.ZipFile(out_path, "w", zipfile.ZIP_STORED) as z:
@@ -54,18 +73,18 @@ class _Unique:
 def _lado_folder(label: Optional[str]) -> str:
     """«Cliente» / «Lado cliente» -> «FOTOS LADO CLIENTE»."""
     t = re.sub(r"^\s*lado\s+", "", (label or "").strip(), flags=re.I)
-    return safe_name(f"FOTOS LADO {t}".upper() if t else "FOTOS", "FOTOS")
+    return safe_name(f"FOTOS LADO {t}".upper() if t else "FOTOS", "FOTOS").replace(" ", "_")
 
 
 def plan_evidence(req: dict, resolve_upload: Callable[[Optional[str]], Optional[str]]):
     """-> (carpeta raíz, entradas, total, faltantes, subcarpetas). req = lo que envía la pantalla de fotos."""
     sot = clean_part(_SOT_PREFIX.sub("", req.get("sot") or ""))
     cliente = clean_part(req.get("cliente"))
-    root = "ENTREGABLES FOTOGRÁFICOS"
+    root = "FOTOS"
     if sot:
-        root += f" SOT {sot}"
+        root += f"_SOT_{short_name(sot, limit=20)}"
     if cliente:
-        root += f" {cliente}"
+        root += f"_{short_name(cliente, limit=24)}"
     items = [i for i in req.get("items") or [] if i.get("path") or i.get("original_path")]
     labels = list(dict.fromkeys((i.get("lado_label") or "").strip() for i in items))
     use_sub = True        # siempre: ENTREGABLES FOTOGRÁFICOS SOT … / FOTOS LADO …
@@ -74,7 +93,7 @@ def plan_evidence(req: dict, resolve_upload: Callable[[Optional[str]], Optional[
         sub = _lado_folder(it.get("lado_label"))
         counters[sub] = counters.get(sub, 0) + 1
         nm = re.sub(r"\s*\((?:editada|sin editar)\)\s*$", "", it.get("nombre") or "", flags=re.I)   # nombres viejos: sin «(editada)»
-        base = f"{counters[sub]:02d} {safe_name(nm)}"
+        base = f"{counters[sub]:02d}_{short_name(nm)}"
         folder = f"{root}/{sub}" if sub else root
         final = resolve_upload(it.get("path") or it.get("original_path"))
         orig = resolve_upload(it.get("original_path")) if it.get("original_path") else ""
@@ -98,8 +117,8 @@ def plan_package(client: dict, reportes: list, workspaces: list, version: int,
     Carpeta del cliente: PDF de fotos, CheckList, gráficas y las fotos de la carpeta de cada ventana.
     -> (raíz, nombre del zip, entradas, conteos)
     """
-    root = f"SOT {clean_part(client.get('sot'))}" + (f" {clean_part(client.get('nombre'))}" if client.get("nombre") else "")
-    out_name = f"{root} v{version}.zip"
+    root = f"SOT_{short_name(client.get('sot') or '', 'x', 20)}" + (f"_{short_name(client.get('nombre') or '', 'x', 24)}" if client.get("nombre") else "")
+    out_name = f"{root}_v{version}.zip"
     unique, entries = _Unique(), []
     counts = {"pdf": 0, "checklist": 0, "graficas": 0, "fotos": 0}
 
@@ -127,7 +146,7 @@ def plan_package(client: dict, reportes: list, workspaces: list, version: int,
     multi = len(workspaces) > 1
     for w in workspaces:
         st = w.get("state") if isinstance(w.get("state"), dict) else {}
-        ventana = safe_name((w.get("label") or w.get("key") or "").replace("Fotos ·", "").strip(), "Fotos")
+        ventana = short_name((w.get("label") or w.get("key") or "").replace("Fotos ·", "").strip(), "Fotos", 24)
         n = 0
         for e in st.get("extras") or []:
             if not isinstance(e, dict) or e.get("trashed") or not e.get("path"):
@@ -135,10 +154,10 @@ def plan_package(client: dict, reportes: list, workspaces: list, version: int,
             p = resolve_upload(e["path"])
             if not p or not os.path.isfile(p):
                 continue
-            lado = LADOS.get(str(e.get("lado") or ""), str(e.get("lado") or "General").replace("_", " ").title())
+            lado = short_name(lado_label(e.get("lado")) or "General", "General", 24)
             folder = f"Fotos/{ventana}/{lado}" if multi else f"Fotos/{lado}"
             n += 1
-            nm = f"{n:02d} {safe_name(e.get('nombre') or 'foto')}{os.path.splitext(p)[1] or '.jpg'}"
+            nm = f"{n:02d}_{short_name(e.get('nombre') or 'foto')}{os.path.splitext(p)[1] or '.jpg'}"
             entries.append((f"{root}/{folder}/{unique(folder, nm)}", p))
             counts["fotos"] += 1
 

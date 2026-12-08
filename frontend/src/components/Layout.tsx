@@ -1,3 +1,4 @@
+import { useBackClose } from "../utils/useBackClose";
 import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import Spinner from "./Spinner";
 import MainMenu from "./MainMenu";
@@ -149,6 +150,7 @@ export default function Layout() {
 
   // Al cambiar de pantalla se cierra el panel (modo celular).
   useEffect(() => setOpen(false), [pathname]);
+  useBackClose(open, () => setOpen(false), "menu");     // «Atrás» cierra el menú en vez de saltar a otra pantalla
 
   // Escape cierra el panel.
   useEffect(() => {
