@@ -112,7 +112,7 @@ def photo_files(db: Session, c: models.Client, trashed: bool = False) -> List[di
             lado = _slug(str(e.get("lado") or ""))
             group = "fotos" + (f".{lado}" if lado else "") + (".orig" if orig else "")
             ext = os.path.splitext(name)[1].lower() or ".jpg"
-            base, k, label = short_name(nm), 1, ""
+            base, k, label = short_name(re.sub(r"\s*\(\s*original\s*\)\s*$", "", nm, flags=re.I)), 1, ""    # la carpeta Originales ya lo indica
             while True:
                 label = f"{base}{'' if k == 1 else f'_{k}'}{ext}"
                 if (group, label) not in used:
