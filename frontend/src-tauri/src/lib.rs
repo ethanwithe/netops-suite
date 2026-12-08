@@ -40,6 +40,7 @@ fn open_window(handle: &tauri::AppHandle, port: Option<u16>) {
         .title("NetOps Suite")
         .inner_size(1360.0, 860.0)
         .min_inner_size(900.0, 600.0)
+        .maximized(true)   // abre ocupando el área de trabajo: nunca se desborda por abajo en pantallas pequeñas o con zoom de Windows
         .center()
         .build();
     match r {

@@ -67,7 +67,7 @@ export default function SyncToggle() {
           className={`grid h-5 w-5 place-items-center rounded-full text-[10px] ${problem ? "bg-orange-500 text-white" : "bg-white/15"}`}>{problem ? "!" : "i"}</button>
       </div>
       {open && (
-        <div className="pop-mobile card absolute right-0 z-50 mt-2 max-h-[80vh] w-[min(24rem,92vw)] space-y-2 overflow-y-auto p-3 text-xs text-slate-800" role="dialog" aria-label="Sincronización">
+        <div className="pop-mobile card !absolute right-0 z-50 mt-2 max-h-[80vh] w-[min(24rem,92vw)] space-y-2 overflow-y-auto p-3 text-xs text-slate-800" role="dialog" aria-label="Sincronización">
           <div className="flex items-center justify-between">
             <b className="text-sm">Sincronización {on ? "encendida" : "apagada"}</b>
             <button type="button" className="rounded px-2 py-0.5 text-slate-500 hover:bg-slate-100" onClick={() => setOpen(false)} aria-label="Cerrar">✕</button>

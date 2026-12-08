@@ -23,11 +23,6 @@ export default function ThemeSwitcher() {
   const current = THEME_OPTIONS.find((o) => o.id === pref)!;
   return (
     <div className="relative flex items-center gap-1" ref={box}>
-      {mascot.hidden && (
-        <button type="button" className="rounded-lg px-3 py-1.5 text-xs font-semibold text-slate-600 transition-colors hover:bg-slate-100" onClick={() => setMascot({ hidden: false })}>
-          Asistente
-        </button>
-      )}
       <button
         type="button"
         aria-haspopup="menu"

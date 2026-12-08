@@ -46,7 +46,7 @@ export default function CloudStatus({ embedded = false }: { embedded?: boolean }
       </button>
       )}
       {(open || embedded) && (
-        <div className={embedded ? "space-y-2 border-t border-slate-200 pt-2 text-xs text-slate-800" : "pop-mobile card absolute right-0 z-50 mt-2 w-[min(24rem,92vw)] space-y-2 p-3 text-xs text-slate-800"} role={embedded ? undefined : "dialog"} aria-label="Nube">
+        <div className={embedded ? "space-y-2 border-t border-slate-200 pt-2 text-xs text-slate-800" : "pop-mobile card !absolute right-0 z-50 mt-2 w-[min(24rem,92vw)] space-y-2 p-3 text-xs text-slate-800"} role={embedded ? undefined : "dialog"} aria-label="Nube">
           <div className="flex items-center justify-between gap-2">
             <b className="text-sm">{TEXT[state]}</b>
             <button type="button" className="btn-primary !px-2.5 !py-1 text-xs" disabled={busy || !c.linked} onClick={() => void run(() => api.post("/cloud/sync"))}>{busy ? "Sincronizando…" : "Sincronizar ahora"}</button>

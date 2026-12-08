@@ -62,7 +62,14 @@ def user_from_token(db: Session, token: str):
     return tenancy.attach(db, user)
 
 
+# Editar la propia versión de un checklist (y volver al diseño base) lo puede hacer cualquier usuario con CheckList:
+# solo cambia SU copia. Publicar para todos, crear y borrar siguen pidiendo permisos de administración.
+PERSONAL_CHECKLIST = re.compile(r"^/api/checklist/templates/[^/]+(/restore)?/?$")
+
+
 def required_feature(path: str, method: str) -> str | None:
+    if method in ("PUT", "POST") and PERSONAL_CHECKLIST.match(path) and (method == "PUT" or path.rstrip("/").endswith("/restore")):
+        return "checklist"
     if method not in ("GET", "HEAD", "OPTIONS") and any(r.match(path) for r in CATALOG_MUTATIONS):
         return "editar_catalogos"
     for prefix, feat in FEATURE_BY_PREFIX:

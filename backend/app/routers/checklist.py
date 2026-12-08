@@ -184,8 +184,9 @@ def update_template(tpl_id: str, payload: schemas.ChecklistTemplateIn, user: mod
 
 
 def _need_super(user: models.User):
-    if not _is_super(user):
-        raise HTTPException(403, "Solo el superadmin puede hacer esto.")
+    """Publicar para todos: superadmin y administradores (los usuarios solo cambian su propia versión)."""
+    if user.role not in ("admin", "superadmin", "owner"):
+        raise HTTPException(403, "Solo un administrador puede cambiar el checklist para todos.")
 
 
 @router.post("/templates/{tpl_id}/publish", response_model=schemas.ChecklistTemplateOut)
@@ -244,7 +245,8 @@ def restore_template(tpl_id: str, user: models.User = Depends(current_user), db:
 
 
 @router.delete("/templates/{tpl_id}")
-def delete_template(tpl_id: str, db: Session = Depends(get_db)):
+def delete_template(tpl_id: str, user: models.User = Depends(current_user), db: Session = Depends(get_db)):
+    _need_super(user)
     row = db.get(models.ChecklistTemplate, tpl_id)
     if not row:
         raise HTTPException(404, "El checklist ya no existe.")

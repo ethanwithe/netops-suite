@@ -63,6 +63,11 @@ export default function DrivePage() {
     setBusy(key);
     try { await saveFile(url, name); } catch (e) { setErr(apiErrorMessage(e, "No se pudo descargar.")); } finally { setBusy(""); }
   };
+  /** Datos del cliente: se baja en el formato elegido (TXT, Word o Excel). */
+  const downloadFile = (f: DFile, fmt?: string) => {
+    if (f.kind === "datos") { const x = fmt || "txt"; void download(f.url.replace(/fmt=\w+/, `fmt=${x}`), `Datos del cliente.${x}`, f.url); }
+    else void download(f.url, dname(f), f.url);
+  };
   const zipUrl = (p: string) => `/api/drive/zip?path=${encodeURIComponent(p)}`;
   const dname = (f: DFile) => (f.kind === "datos" ? `Datos del cliente.${f.url.match(/fmt=(\w+)/)?.[1] || "txt"}` : f.name);
   const clientOf = (f: DFile) => f.client_id || data?.client_id || "";
@@ -165,7 +170,7 @@ export default function DrivePage() {
                     <span className="block text-[10px] text-slate-400">{KIND[f.kind] || f.kind}{f.older_count ? ` · +${f.older_count} ant.` : ""}</span>
                   </button>
                   <button className="absolute right-1 top-1 rounded bg-white/80 px-1.5 text-slate-600 shadow hover:bg-white" aria-label="Acciones" onClick={(e) => { e.stopPropagation(); setMenu(menu === f.url ? null : f.url); }}>⋯</button>
-                  {menu === f.url && <FileMenu f={f} onOpen={() => { setMenu(null); setOpen(f); }} onDl={() => { setMenu(null); void download(f.url, dname(f), f.url); }} onMove={() => { setMenu(null); setMoveFile(f); }} onDel={() => { setMenu(null); delFile(f); }} />}
+                  {menu === f.url && <FileMenu f={f} onOpen={() => { setMenu(null); setOpen(f); }} onDl={(fmt) => { setMenu(null); void downloadFile(f, fmt); }} onMove={() => { setMenu(null); setMoveFile(f); }} onDel={() => { setMenu(null); delFile(f); }} />}
                 </div>
               ))}
             </div>
@@ -183,8 +188,13 @@ export default function DrivePage() {
                         <span className="block truncate text-[11px] text-slate-500">{KIND[f.kind] || f.kind}{f.at ? ` · ${f.at}` : ""}{f.by ? ` · ${f.by}` : ""}{f.older_count ? ` · +${f.older_count} anterior(es)` : ""}</span>
                       </span>
                     </button>
+                    {f.kind === "datos" && (
+                      <select aria-label="Descargar datos del cliente en un formato" className="input !w-auto !py-1 text-xs" value="" onChange={(e) => { if (e.target.value) void downloadFile(f, e.target.value); }}>
+                        <option value="">⬇ Descargar…</option><option value="txt">TXT</option><option value="docx">Word</option><option value="xlsx">Excel</option>
+                      </select>
+                    )}
                     <button className="px-2 py-1 text-slate-500 hover:text-slate-900" aria-label="Acciones" onClick={(e) => { e.stopPropagation(); setMenu(menu === f.url ? null : f.url); }}>⋯</button>
-                    {menu === f.url && <FileMenu f={f} onOpen={() => { setMenu(null); setOpen(f); }} onDl={() => { setMenu(null); void download(f.url, dname(f), f.url); }} onMove={() => { setMenu(null); setMoveFile(f); }} onDel={() => { setMenu(null); delFile(f); }} />}
+                    {menu === f.url && <FileMenu f={f} onOpen={() => { setMenu(null); setOpen(f); }} onDl={(fmt) => { setMenu(null); void downloadFile(f, fmt); }} onMove={() => { setMenu(null); setMoveFile(f); }} onDel={() => { setMenu(null); delFile(f); }} />}
                   </div>
                   {f.older?.map((o) => (
                     <div key={o.name} className="ml-6 flex items-center justify-between rounded bg-slate-50 px-2 py-1 text-xs dark:bg-slate-800/40">
@@ -205,19 +215,21 @@ export default function DrivePage() {
         </>
       )}
 
-      {open && <Viewer f={open} list={images} onOpen={setOpen} onClose={() => setOpen(null)} onDownload={() => void download(open.url, dname(open), open.url)} />}
+      {open && <Viewer f={open} list={images} onOpen={setOpen} onClose={() => setOpen(null)} onDownload={(fmt) => downloadFile(open, fmt)} />}
       {moveFile && <MoveFileDialog f={moveFile} fromId={clientOf(moveFile)} onClose={() => setMoveFile(null)} onDone={(to) => { const f = moveFile; setMoveFile(null); void run(() => api.post("/drive/file/move", { client_id: clientOf(f), name: f.name, to_client_id: to }), "Archivo movido."); }} />}
       {moveFolder && <MoveFolderDialog name={moveFolder.name} onClose={() => setMoveFolder(null)} onDone={(y, m) => { const id = moveFolder.key; setMoveFolder(null); void run(() => api.post(`/drive/client/${id}/move`, { year: y, month: m }), "Carpeta movida."); }} />}
     </div>
   );
 }
 
-function FileMenu({ f, onOpen, onDl, onMove, onDel }: { f: DFile; onOpen: () => void; onDl: () => void; onMove: () => void; onDel: () => void }) {
+function FileMenu({ f, onOpen, onDl, onMove, onDel }: { f: DFile; onOpen: () => void; onDl: (fmt?: string) => void; onMove: () => void; onDel: () => void }) {
   const editable = f.kind !== "foto" && f.kind !== "datos";
   return (
-    <div className="absolute right-1 top-8 z-20 w-48 rounded border border-slate-200 bg-white py-1 text-sm shadow-lg dark:border-slate-700 dark:bg-slate-900" onClick={(e) => e.stopPropagation()}>
+    <div className="pop-solid absolute right-1 top-8 z-20 w-52 rounded border border-slate-200 bg-white py-1 text-sm shadow-lg dark:border-slate-700 dark:bg-slate-900" onClick={(e) => e.stopPropagation()}>
       <button className="block w-full px-3 py-1.5 text-left hover:bg-slate-100 dark:hover:bg-slate-800" onClick={onOpen}>Abrir</button>
-      <button className="block w-full px-3 py-1.5 text-left hover:bg-slate-100 dark:hover:bg-slate-800" onClick={onDl}>Descargar</button>
+      {f.kind === "datos"
+        ? <>{[["txt", "TXT"], ["docx", "Word"], ["xlsx", "Excel"]].map(([k, l]) => <button key={k} className="block w-full px-3 py-1.5 text-left hover:bg-slate-100 dark:hover:bg-slate-800" onClick={() => onDl(k)}>Descargar como {l}</button>)}</>
+        : <button className="block w-full px-3 py-1.5 text-left hover:bg-slate-100 dark:hover:bg-slate-800" onClick={() => onDl()}>Descargar</button>}
       {editable && <button className="block w-full px-3 py-1.5 text-left hover:bg-slate-100 dark:hover:bg-slate-800" onClick={onMove}>Mover a otra carpeta…</button>}
       {editable && <button className="block w-full px-3 py-1.5 text-left text-red-600 hover:bg-slate-100 dark:hover:bg-slate-800" onClick={onDel}>Borrar</button>}
     </div>
@@ -225,7 +237,8 @@ function FileMenu({ f, onOpen, onDl, onMove, onDel }: { f: DFile; onOpen: () => 
 }
 
 /** Vista previa: imágenes (con ◀ ▶) y PDF se ven directo; Word, Excel, PowerPoint, texto y ZIP se abren como página de lectura. */
-function Viewer({ f, list, onOpen, onClose, onDownload }: { f: DFile; list: DFile[]; onOpen: (f: DFile) => void; onClose: () => void; onDownload: () => void }) {
+function Viewer({ f, list, onOpen, onClose, onDownload }: { f: DFile; list: DFile[]; onOpen: (f: DFile) => void; onClose: () => void; onDownload: (fmt?: string) => void }) {
+  const [dfmt, setDfmt] = useState("txt");
   const idx = list.findIndex((x) => x.url === f.url);
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
@@ -241,7 +254,12 @@ function Viewer({ f, list, onOpen, onClose, onDownload }: { f: DFile; list: DFil
       <div className="flex items-center gap-2 p-2 text-sm text-white" onClick={(e) => e.stopPropagation()}>
         <span className="min-w-0 flex-1 truncate">{f.kind === "datos" ? f.label : f.name}</span>
         {idx >= 0 && list.length > 1 && <span className="text-xs opacity-70">{idx + 1} / {list.length}</span>}
-        <button className="rounded bg-white/15 px-3 py-1" onClick={onDownload}>Descargar</button>
+        {f.kind === "datos" && (
+          <select aria-label="Formato de descarga" className="rounded bg-white/15 px-2 py-1 text-white" value={dfmt} onChange={(e) => setDfmt(e.target.value)}>
+            <option className="text-black" value="txt">TXT</option><option className="text-black" value="docx">Word</option><option className="text-black" value="xlsx">Excel</option>
+          </select>
+        )}
+        <button className="rounded bg-white/15 px-3 py-1" onClick={() => onDownload(dfmt)}>Descargar</button>
         <button className="rounded bg-white/15 px-3 py-1" onClick={onClose}>✕</button>
       </div>
       <div className="relative flex min-h-0 flex-1 items-center justify-center p-2" onClick={(e) => e.stopPropagation()}>

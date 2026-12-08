@@ -21,8 +21,9 @@ export default function FloatWindow({ id, title, onClose, children, front, onFoc
     ...g,
     w: Math.min(Math.max(320, g.w), window.innerWidth - 8),
     h: Math.min(Math.max(220, g.h), window.innerHeight - 8),
-    x: Math.min(Math.max(0, g.x), Math.max(0, window.innerWidth - 120)),
-    y: Math.min(Math.max(56, g.y), Math.max(56, window.innerHeight - 40)),
+    // libre por toda la pantalla (también sobre la barra superior); solo se evita que la barra de título quede fuera y no se pueda volver a agarrar
+    x: Math.min(Math.max(120 - g.w, g.x), Math.max(0, window.innerWidth - 120)),
+    y: Math.min(Math.max(0, g.y), Math.max(0, window.innerHeight - 40)),
   });
 
   useEffect(() => {
@@ -55,7 +56,7 @@ export default function FloatWindow({ id, title, onClose, children, front, onFoc
       ref={box}
       role="dialog" data-persist="1" data-compact="1" aria-label={title}
       onPointerDown={onFocus}
-      className={`fixed flex flex-col overflow-hidden rounded-xl border border-slate-300 bg-white shadow-2xl dark:border-slate-600 ${front ? "z-[16]" : "z-[15]"}`}
+      className={`fixed flex flex-col overflow-hidden rounded-xl border border-slate-300 bg-white shadow-2xl dark:border-slate-600 ${front ? "z-[25]" : "z-[24]"}`}
       style={{ ...style, minWidth: 300, minHeight: min ? 0 : 200 }}
     >
       <div

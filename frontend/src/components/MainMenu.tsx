@@ -55,7 +55,7 @@ export default function MainMenu() {
       {open && (
         <>
           <div className="fixed inset-0 z-30" onClick={() => setOpen(false)} aria-hidden="true" />
-          <div className="pop-mobile card absolute right-0 z-40 mt-1 max-h-[80vh] w-72 max-w-[92vw] space-y-2 overflow-y-auto p-2">
+          <div className="pop-mobile card !absolute right-0 z-40 mt-1 max-h-[80vh] w-72 max-w-[92vw] space-y-2 overflow-y-auto p-2">
             {sections.map((s) => (
               <div key={s.title}>
                 <p className="px-3 pb-0.5 pt-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">{s.title}</p>
