@@ -90,7 +90,7 @@ export default function ChecklistStructure({
     }
   }
   const nm = () => nombre.trim() || type.nombre;
-  const save = () => run(async () => { await onSave(nm(), d); setOrig(JSON.stringify([nm(), d])); }, "Guardado (solo en tu cuenta)", "No se pudo guardar.");
+  const save = () => run(async () => { await onSave(nm(), d); setOrig(JSON.stringify([nm(), d])); }, "Guardado: ya lo ves en «Ejecutar / Generar PDF» (solo en tu cuenta)", "No se pudo guardar.");
   useEffect(() => {
     const k = (e: KeyboardEvent) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); if (dirty && !busy) void save(); } };
     window.addEventListener("keydown", k);
@@ -213,7 +213,7 @@ export default function ChecklistStructure({
         <div className="flex items-center gap-3">
           {dirty && <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-medium text-amber-700">Cambios sin guardar · Ctrl+S</span>}
           {msg && !dirty && <span className="text-sm text-slate-600">{msg}</span>}
-          <button
+          {isSuper && <button
             className="text-sm text-red-500 hover:underline"
             disabled={busy}
             onClick={async () => {
@@ -223,11 +223,11 @@ export default function ChecklistStructure({
             }}
           >
             Borrar checklist
-          </button>
-          {type.personal && type.has_base && <span className="w-full text-xs text-slate-500">Tienes tu propia versión de este checklist (con tus parámetros y secciones). Si el superadmin cambió el diseño base, «Restaurar a diseño base» te trae el de todos.</span>}
+          </button>}
+          {type.personal && type.has_base && <span className="w-full text-xs text-slate-500">Tienes tu propia versión de este checklist (con tus parámetros y secciones). Si un administrador cambió el diseño base, «Restaurar a diseño base» te trae el de todos.</span>}
           {onRestore && <button className="btn-secondary text-sm" onClick={restore} disabled={busy} title="Vuelve a la versión base de este checklist">Restaurar a diseño base</button>}
-          {isSuper && onSetBase && <button className="btn-secondary text-sm" onClick={setBase} disabled={busy} title="Solo superadmin">Poner como diseño base</button>}
-          {isSuper && onPublish && <button className="btn-secondary text-sm" onClick={publish} disabled={busy} title="Solo superadmin">Actualizar cambios para todos</button>}
+          {isSuper && onSetBase && <button className="btn-secondary text-sm" onClick={setBase} disabled={busy} title="Solo administradores">Poner como diseño base</button>}
+          {isSuper && onPublish && <button className="btn-secondary text-sm" onClick={publish} disabled={busy} title="Solo administradores">Actualizar cambios para todos</button>}
           <button className="btn-primary" onClick={save} disabled={busy}>{busy ? "Guardando..." : "Guardar cambios"}</button>
         </div>
       </div>

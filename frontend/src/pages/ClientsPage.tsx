@@ -371,7 +371,7 @@ function ExportMenu({ label, urlFor }: { label: string; urlFor: (format: string)
   return (
     <details className="relative">
       <summary className="btn-secondary cursor-pointer list-none text-xs">{label} ▾</summary>
-      <div className="card absolute right-0 z-30 mt-1 flex min-w-[150px] flex-col gap-1 p-2">
+      <div className="card pop-solid !absolute right-0 z-30 mt-1 flex min-w-[150px] flex-col gap-1 p-2">
         {FORMATS.map(([f, name]) => (
           <a key={f} className="rounded px-2 py-1 text-xs text-slate-700 hover:bg-slate-100" href={urlFor(f)} download>{name} (.{f})</a>
         ))}

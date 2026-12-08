@@ -88,6 +88,7 @@ export async function createChecklistType(input: { nombre: string; copiar_de?: s
 export async function updateChecklistType(id: string, nombre: string, data: CkData): Promise<CkType> {
   const { data: out } = await api.put<CkType>(`/checklist/templates/${id}`, { nombre, data });
   set({ list: state.list.map((t) => (t.id === id ? out : t)) });
+  void loadChecklistTypes(true);   // confirma con el servidor lo que quedó guardado
   return out;
 }
 

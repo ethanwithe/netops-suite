@@ -744,3 +744,13 @@ html[data-liquid="on"] .hdr-glass::before {
 .card.absolute { position: absolute; }
 .card.fixed { position: fixed; }
 .card.sticky { position: sticky; }
+
+/* Menús y paneles emergentes: siempre sólidos (el vidrio de .card los dejaba transparentes y no se leían las opciones) */
+.pop-solid, .pop-mobile {
+  background: rgb(var(--surface)) !important;
+  background-image: none !important;
+  -webkit-backdrop-filter: none !important; backdrop-filter: none !important;
+  color: rgb(var(--s800, 30 41 59));
+}
+.pop-solid::after, .pop-solid::before, .pop-mobile::after, .pop-mobile::before { display: none !important; }
+.dark .pop-solid, .dark .pop-mobile { color: rgb(var(--s100, 241 245 249)); }

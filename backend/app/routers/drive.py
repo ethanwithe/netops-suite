@@ -137,9 +137,10 @@ def list_folder(path: str = "", q: str = "", versions: bool = False, actor: mode
                     e = custom.setdefault(k, {"name": f.get("folder") or k, "key": k, "path": f"{base}/g:{k}", "count": 0, "unit": "archivo(s)", "last": "", "group": k})
                     e["count"] += 1
             folders.extend(custom.values())
-            for fmt, lab in (("txt", "TXT"), ("docx", "Word"), ("xlsx", "Excel")):
-                files.append({"name": f"Datos del cliente ({lab})", "label": f"Datos del cliente ({lab})", "kind": "datos", "at": "", "by": "",
-                              "url": f"/api/drive/client/{c.id}/datos?fmt={fmt}", "source": "generated", "group": "", "client_id": c.id})
+            # un solo archivo de datos: el formato (TXT, Word o Excel) se elige al descargarlo
+            files.append({"name": "Datos del cliente", "label": "Datos del cliente", "kind": "datos", "at": "", "by": "",
+                          "url": f"/api/drive/client/{c.id}/datos?fmt=txt", "source": "generated", "group": "", "client_id": c.id,
+                          "formats": ["txt", "docx", "xlsx"]})
         return {"crumbs": crumbs, "folders": folders, "files": files, "level": "files", "client_id": c.id,
                 "datos": [] if g else [{"k": k, "v": v} for k, v in D.data_rows(c)]}
     groups: Dict[str, dict] = {}
@@ -274,7 +275,7 @@ def zip_folder(path: str = "", actor: models.User = Depends(current_user), db: S
                     used.add(arc)
                     z.writestr(arc, data)
                     n += 1
-            for fmt in (() if parts.get("g") else ("txt", "docx", "xlsx")):
+            for fmt in (() if parts.get("g") else ("txt",)):
                 data, nm, _m = D.data_file(c, fmt)
                 z.writestr(f"{base}/{_safe(nm)}", data)
                 n += 1

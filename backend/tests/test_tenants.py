@@ -242,7 +242,9 @@ def test_archivos_carpetas_zip_y_datos(client):
     z = client.get("/api/drive/zip", params={"path": mine[0]["path"]})
     assert z.status_code == 200
     names = zipfile.ZipFile(io.BytesIO(z.content)).namelist()
-    assert any(n.endswith(".pdf") for n in names) and any(n.endswith(".xlsx") for n in names)
+    assert any(n.endswith(".pdf") for n in names) and any(n.endswith(".txt") for n in names)
+    assert not any(n.endswith((".xlsx", ".docx")) for n in names)                    # los datos van en un solo archivo de texto (otros formatos, al descargar)
+    assert [f["name"] for f in inside["files"] if f["kind"] == "datos"] == ["Datos del cliente"]
     found = client.get("/api/drive/list", params={"path": f"y:{y}", "q": "drive"}).json()
     assert found["total_clients"] >= 1
     nothing = client.get("/api/drive/list", params={"q": "zzzz-no-existe"}).json()
@@ -515,3 +517,27 @@ def test_dueno_herramientas_extra(client):
     assert any("anuncio" in a["action"] for a in acts)
     assert o.get("/api/owner/activity", params={"tenant": tid}).status_code == 200
     assert client.get("/api/owner/activity").status_code == 403
+
+
+def test_checklist_cada_usuario_edita_el_suyo_y_solo_admin_publica(client):
+    """Un usuario común guarda su propia versión (la ve al instante y nadie más); publicar para todos o borrar es de administradores."""
+    name = "ck" + uuid.uuid4().hex[:6]
+    cr = client.post("/api/admin/users", json={"username": name, "password": "clave-larga-2", "role": "user"})
+    assert cr.status_code in (200, 201), cr.text
+    u, r = _login(name, "clave-larga-2")
+    assert r.status_code == 200, r.text
+    u.headers.update({"Authorization": "Bearer " + r.json()["token"]})
+    tpl = client.get("/api/checklist/templates").json()[0]
+    mine = u.get("/api/checklist/templates").json()[0]
+    data = mine["data"]
+    data["sections"][0]["items"].append({"id": "nuevo1", "nombre": "Mi comando", "modo": "texto", "cmd": "display version"})
+    put = u.put(f"/api/checklist/templates/{tpl['id']}", json={"nombre": mine["nombre"], "data": data})
+    assert put.status_code == 200, put.text
+    assert put.json()["personal"] is True
+    again = [t for t in u.get("/api/checklist/templates").json() if t["id"] == tpl["id"]][0]
+    assert any(i["id"] == "nuevo1" for s in again["data"]["sections"] for i in s["items"])          # lo ve en «Ejecutar / Generar PDF»
+    other = [t for t in client.get("/api/checklist/templates").json() if t["id"] == tpl["id"]][0]
+    assert not any(i["id"] == "nuevo1" for s in other["data"]["sections"] for i in s["items"])      # y nadie más
+    assert u.post(f"/api/checklist/templates/{tpl['id']}/publish", json={"nombre": mine["nombre"], "data": data}).status_code == 403
+    assert u.delete(f"/api/checklist/templates/{tpl['id']}").status_code == 403
+    assert u.post(f"/api/checklist/templates/{tpl['id']}/restore").status_code == 200

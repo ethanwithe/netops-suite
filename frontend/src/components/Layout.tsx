@@ -76,7 +76,7 @@ export default function Layout() {
   const [creatingCk, setCreatingCk] = useState(false);
   const inCl = pathname.startsWith("/clientes");
   const [clOpen, setClOpen] = useState(inCl);
-  const clShown = clOpen || inCl;
+  const clShown = clOpen;
   const [years, setYears] = useState<{ year: number; total: number }[]>([{ year: new Date().getFullYear(), total: 0 }]);
   const loadYears = () => listYears().then((y) => setYears([...y].sort((a, b) => b.year - a.year))).catch(() => {});
   useEffect(() => { void loadYears(); }, [pathname]);
@@ -94,7 +94,7 @@ export default function Layout() {
   }
   const inCk = pathname.startsWith("/checklist");
   const [ckOpen, setCkOpen] = useState(inCk);
-  const ckShown = ckOpen || inCk;
+  const ckShown = ckOpen;
   const ckSub = [
     ...ckTypes.map((t) => ({ to: checklistRoute(t.id), label: t.nombre })),
   ];
@@ -112,7 +112,7 @@ export default function Layout() {
   const titles: Record<string, string> = { ...TITLES, ...rfTitles, ...grTitles, "/clientes": "Mis clientes", ...Object.fromEntries(years.map((y) => [`/clientes/${y.year}`, `Clientes ${y.year}`])), ...Object.fromEntries(ckSub.map((o) => [o.to, o.label])), "/checklist": "CheckList", ...Object.fromEntries(custom.map((w) => [windowRoute(w.id), w.nombre])) };
   const inGr = pathname.startsWith("/grafica");
   const [grOpen, setGrOpen] = useState(inGr);
-  const grShown = grOpen || inGr;
+  const grShown = grOpen;
   const grSub = [...grupos.map((g) => ({ to: `/grafica/${g.id}`, label: g.label })), { to: "/grafica/iconos", label: "Iconos" }];
   async function newGroup() {
     const name = prompt("Nombre de la nueva opción de Gráfica (por ejemplo: Mikrotik, Ubiquiti, Radio enlace).\nQueda al mismo nivel que Cisco, Huawei y Fortinet:");
@@ -121,7 +121,13 @@ export default function Layout() {
   }
   const inFoto = pathname.startsWith("/fotografico");
   const [fotoOpen, setFotoOpen] = useState(inFoto);
-  const fotoShown = fotoOpen || inFoto;
+  const fotoShown = fotoOpen;
+
+  // Al entrar a una sección su desplegable se abre; después se abre y se cierra a voluntad con cada clic.
+  useEffect(() => { if (inCl) setClOpen(true); }, [inCl]);
+  useEffect(() => { if (inCk) setCkOpen(true); }, [inCk]);
+  useEffect(() => { if (inGr) setGrOpen(true); }, [inGr]);
+  useEffect(() => { if (inFoto) setFotoOpen(true); }, [inFoto]);
 
   // Menú: en celular es un panel que se oculta al elegir una opción;
   // en pantalla grande se puede ocultar/mostrar con el botón ☰.
@@ -289,7 +295,7 @@ export default function Layout() {
               {userMenu && (
                 <>
                   <div className="fixed inset-0 z-30" onClick={() => setUserMenu(false)} aria-hidden="true" />
-                  <div className="pop-mobile card absolute right-0 z-40 mt-1 w-56 space-y-1 p-2">
+                  <div className="pop-mobile card !absolute right-0 z-40 mt-1 w-56 space-y-1 p-2">
                     <p className="truncate px-2 py-1 text-xs text-slate-500">@{me.username}</p>
                     <button className="block w-full rounded px-2 py-1.5 text-left text-sm hover:bg-slate-100" onClick={() => { setUserMenu(false); navigate("/perfil"); }}>Mi perfil</button>
                     <button className="block w-full rounded px-2 py-1.5 text-left text-sm text-red-600 hover:bg-red-50" onClick={() => void logout()}>Cerrar sesión</button>

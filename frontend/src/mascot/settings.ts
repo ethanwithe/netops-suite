@@ -14,7 +14,7 @@ export interface MascotSettings {
   mute: boolean;     // voz de Bit apagada (independiente del micrófono)
 }
 const KEY = "netops.mascot";
-const DEFAULTS: MascotSettings = { hidden: false, voice: false, idle: true, right: 16, bottom: 16, voiceName: "", voiceStyle: "normal", listen: true, needName: true, learn: true, mute: false };
+const DEFAULTS: MascotSettings = { hidden: true, voice: false, idle: true, right: 16, bottom: 16, voiceName: "", voiceStyle: "normal", listen: true, needName: true, learn: true, mute: false };
 const listeners = new Set<() => void>();
 
 function load(): MascotSettings {
@@ -24,8 +24,11 @@ function load(): MascotSettings {
       const j = { ...DEFAULTS, ...JSON.parse(raw) };
       // Una sola vez: Bit pasa a despertar con su nombre («Bit, ...»); se puede volver a apagar en su panel.
       if (!localStorage.getItem("netops.mascot.wake1")) { j.needName = true; localStorage.setItem("netops.mascot.wake1", "1"); }
+      // Una sola vez: Bit queda oculto; se activa a propósito desde «Tema → Asistente Bit».
+      if (!localStorage.getItem("netops.mascot.hide1")) { j.hidden = true; localStorage.setItem("netops.mascot.hide1", "1"); localStorage.setItem(KEY, JSON.stringify(j)); }
       return j;
     }
+    localStorage.setItem("netops.mascot.hide1", "1");
   } catch { /* sin almacenamiento */ }
   return { ...DEFAULTS };
 }

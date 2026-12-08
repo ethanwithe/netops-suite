@@ -34,6 +34,13 @@ export default function ClientPicker({ onPick, label, className }: { onPick: (c:
 
   useEffect(() => {
     if (!open) return;
+    const k = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
+    window.addEventListener("keydown", k);
+    return () => window.removeEventListener("keydown", k);
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
     setLoading(true); setErr("");
     let alive = true;
     const t = window.setTimeout(() => {
@@ -50,9 +57,12 @@ export default function ClientPicker({ onPick, label, className }: { onPick: (c:
         {label || "Elegir cliente guardado"}
       </button>
       {open && pos && (
-        <div className="fixed z-[80] w-[min(92vw,26rem)] overflow-hidden rounded-lg border border-slate-200 bg-white p-2 shadow-lg dark:border-slate-700 dark:bg-slate-900"
-          style={{ left: pos.left, top: pos.top, bottom: pos.bottom, maxHeight: pos.maxH }}>
-          <input className="input w-full" autoFocus placeholder="Buscar por SOT o nombre..." value={q} onChange={(e) => setQ(e.target.value)} />
+        <>
+          {/* clic fuera (o Escape) cierra la lista */}
+          <div className="fixed inset-0 z-[79]" onClick={() => setOpen(false)} aria-hidden="true" />
+          <div className="pop-solid fixed z-[80] w-[min(92vw,26rem)] overflow-hidden rounded-lg border border-slate-200 bg-white p-2 text-slate-800 shadow-xl dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+            style={{ left: pos.left, top: pos.top, bottom: pos.bottom, maxHeight: pos.maxH }} role="listbox">
+          <input className="input w-full !text-slate-900 dark:!text-slate-100" autoFocus placeholder="Buscar por SOT o nombre..." value={q} onChange={(e) => setQ(e.target.value)} />
           <ul className="mt-2 space-y-1 overflow-y-auto" style={{ maxHeight: Math.min(256, pos.maxH - 64) }}>
             {loading && <li className="px-2 py-1 text-xs text-slate-400">Buscando...</li>}
             {!loading && err && (
@@ -61,7 +71,7 @@ export default function ClientPicker({ onPick, label, className }: { onPick: (c:
             {!loading && !err && rows.length === 0 && <li className="px-2 py-1 text-xs text-slate-400">{q ? "Ningún cliente coincide con esa búsqueda." : "No hay clientes guardados para tu cuenta todavía."}</li>}
             {rows.map((c) => (
               <li key={c.id}>
-                <button type="button" className="w-full rounded px-2 py-1.5 text-left text-sm hover:bg-slate-100"
+                <button type="button" className="w-full rounded px-2 py-1.5 text-left text-sm text-slate-800 hover:bg-slate-100 dark:text-slate-100 dark:hover:bg-slate-800"
                   onClick={() => { onPick(c); setOpen(false); }}>
                   <span className="font-medium">SOT {c.sot}</span> · {c.nombre || "(sin nombre)"}
                   <span className="block text-[11px] text-slate-400">{c.fecha}{c.cid ? ` · CID ${c.cid}` : ""}</span>
@@ -69,7 +79,8 @@ export default function ClientPicker({ onPick, label, className }: { onPick: (c:
               </li>
             ))}
           </ul>
-        </div>
+          </div>
+        </>
       )}
     </div>
   );

@@ -294,7 +294,7 @@ function Inner({ type }: { type: CkType }) {
         <ChecklistStructure
           key={`${type.id}:${type.personal ? 1 : 0}:${JSON.stringify(type.data).length}`}
           type={type}
-          isSuper={me?.role === "superadmin"}
+          isSuper={!!me?.is_admin}
           onPublish={async (nombre, d) => { await publishChecklistType(type.id, nombre, d); }}
           onSetBase={async (nombre, d) => { await setChecklistBase(type.id, nombre, d); }}
           onRestore={async () => { await restoreChecklistBase(type.id); }}

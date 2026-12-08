@@ -165,6 +165,11 @@ export default function Editor({ doc, fields, hist }: { doc: Doc; fields: Fields
   const [editing, setEditing] = useState<{ id: string; r?: number; c?: number } | null>(null);
   const [zoom, setZoom] = useState(1);
   const [tab, setTab] = useState<"iconos" | "capas">("iconos");
+  const wide = typeof window !== "undefined" && window.innerWidth >= 1280;
+  const [panelOpen, setPanelOpen] = useState(wide);          // panel lateral izquierdo (iconos / capas), como en Canva
+  const [propsOpen, setPropsOpen] = useState(wide);          // panel de propiedades (derecha)
+  const [menu, setMenu] = useState<{ name: "formas" | "organizar" | "tabla" | "alinear"; left: number; top: number } | null>(null);
+  const [tblN, setTblN] = useState({ r: 3, c: 3 });
   const [q, setQ] = useState("");
   const [marquee, setMarquee] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
   const [fit, setFit] = useState(0.5);
@@ -576,83 +581,199 @@ export default function Editor({ doc, fields, hist }: { doc: Doc; fields: Fields
 
   const q2 = q.trim().toLowerCase();
   const cats = [...new Set(icons.map((i) => i.categoria))];
-  const btn = "btn-secondary px-3 py-1.5 text-xs";
-  const tb = (t: Tool) => `${tool === t ? "btn-primary" : "btn-secondary"} px-3 py-1.5 text-xs`;
+
+  // ---------- opciones tipo PowerPoint ----------
+  const copy = () => { clip.current = docRef.current.elements.filter((e) => selRef.current.includes(e.id)); };
+  const paste = () => {
+    if (!clip.current.length) return;
+    const copies = clip.current.map((e) => ({ ...shift(e, 24, 24), id: uid() }));
+    clip.current = copies.map((c) => ({ ...c }));
+    hist.commit({ ...docRef.current, elements: [...docRef.current.elements, ...copies] }); setSel(copies.map((c) => c.id));
+  };
+  const rotate90 = () => patchIds(sel.filter((id) => byId(id)?.type !== "line"), (e) => ({ ...e, rot: (((e as TextEl).rot ?? 0) + 90) % 360 } as El));
+  const toggleLock = () => { const on = sel.some((id) => !byId(id)?.locked); setEls(els.map((e) => (sel.includes(e.id) ? { ...e, locked: on } : e))); };
+  const addTable = (nr: number, nc: number) => {
+    const R = Math.min(12, Math.max(1, nr)), C = Math.min(8, Math.max(1, nc));
+    const cell = (head: boolean): Cell => ({ text: "", align: "c", valign: "m", size: 14, bold: head, italic: false, color: head ? "#FFFFFF" : "#000000", fill: head ? "#4F81BD" : null, span: 1, merged: false });
+    const cw = Math.min(220, Math.floor(900 / C)), rh = 46;
+    const w = cw * C, h = rh * R;
+    const t: TableEl = { id: uid(), type: "table", x: Math.round((doc.w - w) / 2), y: Math.round((doc.h - h) / 2), w, h, cols: Array(C).fill(cw), rows: Array.from({ length: R }, (_, r) => ({ h: rh, cells: Array.from({ length: C }, () => cell(r === 0)) })) };
+    setEls([...els, t]); setSel([t.id]); setTool("select"); setMenu(null);
+  };
+  const open = (name: "formas" | "organizar" | "tabla" | "alinear", ev: React.MouseEvent<HTMLElement>) => {
+    if (menu?.name === name) { setMenu(null); return; }
+    const r = ev.currentTarget.getBoundingClientRect();
+    setMenu({ name, left: Math.max(8, Math.min(r.left, window.innerWidth - 268)), top: r.bottom + 6 });
+  };
+  const ib = (on = false) => `grid h-9 w-9 shrink-0 place-items-center rounded-lg text-slate-700 transition-colors disabled:opacity-35 dark:text-slate-200 ${on ? "!bg-brand-600 !text-white" : "hover:bg-slate-200/80 dark:hover:bg-slate-700/60"}`;
+  const sep = <span className="mx-0.5 h-6 w-px shrink-0 bg-slate-300 dark:bg-slate-600" />;
+  const mi = "flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-sm text-slate-800 hover:bg-slate-100 disabled:opacity-35 dark:text-slate-100 dark:hover:bg-slate-800";
+  const shapeNow = SHAPE_TOOLS.includes(tool) ? tool : "rect";
+  const railBtn = (id: "iconos" | "capas", label: string, icon: string) => (
+    <button type="button" title={label} aria-label={label} onClick={() => { if (panelOpen && tab === id) setPanelOpen(false); else { setTab(id); setPanelOpen(true); } }}
+      className={`flex w-full flex-col items-center gap-0.5 rounded-lg px-1 py-2 text-[10px] font-medium transition-colors ${panelOpen && tab === id ? "bg-brand-600 text-white" : "text-slate-600 hover:bg-slate-200/80 dark:text-slate-300 dark:hover:bg-slate-700/60"}`}>
+      <ToolIcon name={icon} />{label}
+    </button>
+  );
+
+  const iconsPanel = (
+    <div className="space-y-3">
+      <input className="input text-sm" placeholder="Buscar icono…" value={q} onChange={(e) => setQ(e.target.value)} />
+      <button className="btn-secondary w-full text-xs" onClick={() => fileIn.current?.click()}>+ Subir mi icono</button>
+      {cats.map((c) => {
+        const list = icons.filter((i) => i.categoria === c && (!q2 || i.name.toLowerCase().includes(q2)));
+        if (!list.length) return null;
+        return (
+          <div key={c}>
+            <p className="mb-1 text-[11px] font-semibold text-slate-500">{c}</p>
+            <div className="grid grid-cols-3 gap-1.5">
+              {list.map((i) => (
+                <button key={i.id} type="button" title={`${i.name}: clic para elegirlo y luego clic o arrastre en el lienzo (doble clic lo pone al centro)`} draggable onDragStart={(e) => e.dataTransfer.setData("text/icon-id", i.id)} onClick={() => void armIcon(i.id)} onDoubleClick={() => void addIcon(i.id)} className={`flex h-14 items-center justify-center rounded-lg p-1 hover:bg-slate-200/80 ${tool === "icon" && pendingIcon?.id === i.id ? "bg-brand-500/20 ring-2 ring-brand-500" : "bg-slate-100/70 dark:bg-slate-800/60"}`}>
+                  <img loading="lazy" decoding="async" src={iconUrl(i.id)} alt={i.name} className="max-h-full max-w-full object-contain" draggable={false} />
+                </button>
+              ))}
+            </div>
+          </div>
+        );
+      })}
+      {icons.length === 0 && <p className="text-xs text-slate-500">Cargando iconos…</p>}
+    </div>
+  );
+  const layersPanel = (
+    <ul className="space-y-0.5">
+      {els.length === 0 && <li className="text-xs text-slate-500">Todavía no hay elementos.</li>}
+      {[...els].reverse().map((e) => (
+        <li key={e.id} className={`flex items-center gap-1 rounded-md px-1.5 py-1 text-xs ${sel.includes(e.id) ? "bg-brand-500/15 font-semibold" : "hover:bg-slate-100 dark:hover:bg-slate-800"}`}>
+          <button className="min-w-0 flex-1 truncate text-left" onClick={(ev) => setSel(ev.shiftKey ? [...new Set([...sel, e.id])] : [e.id])}>{label(e, icons)}</button>
+          <button className="text-slate-400 hover:text-slate-700" title={e.locked ? "Desbloquear" : "Bloquear"} onClick={() => setEls(els.map((x) => (x.id === e.id ? { ...x, locked: !x.locked } : x)))}>{e.locked ? "🔒" : "🔓"}</button>
+        </li>
+      ))}
+    </ul>
+  );
+  const propsPanel = sel.length > 1 ? (
+    <div className="space-y-2">
+      <p className="text-xs text-slate-500">Arrástralos juntos, duplícalos o elimínalos. Elige uno solo para editar sus detalles.</p>
+      <p className="text-[11px] font-semibold text-slate-600">Alinear</p>
+      <div className="grid grid-cols-3 gap-1">
+        {([["l", "Izquierda"], ["c", "Centro"], ["r", "Derecha"], ["t", "Arriba"], ["m", "Medio"], ["b", "Abajo"]] as const).map(([k, n]) => <button key={k} className="btn-secondary px-1 py-1 text-[11px]" onClick={() => align(k)}>{n}</button>)}
+      </div>
+      <div className="grid grid-cols-2 gap-1">
+        <button className="btn-secondary px-1 py-1 text-[11px]" disabled={sel.length < 3} onClick={() => align("dh")}>Repartir ↔</button>
+        <button className="btn-secondary px-1 py-1 text-[11px]" disabled={sel.length < 3} onClick={() => align("dv")}>Repartir ↕</button>
+      </div>
+      {sel.length === 2 && (
+        <>
+          <p className="text-[11px] font-semibold text-slate-600">Unir los dos</p>
+          <div className="grid grid-cols-2 gap-1">
+            <button className="btn-secondary px-1 py-1 text-[11px]" onClick={() => connect(false)}>Con línea</button>
+            <button className="btn-secondary px-1 py-1 text-[11px]" onClick={() => connect(true)}>Con flecha</button>
+          </div>
+        </>
+      )}
+    </div>
+  ) : (
+    <PropsPanel el={one} selCell={selCell} setSelCell={setSelCell}
+      p={(patch) => one && patchIds([one.id], (e) => ({ ...e, ...patch } as El))}
+      onReplaceIcon={(id) => one && patchIds([one.id], (e) => ({ ...e, icon: id } as El))} />
+  );
 
   return (
-    <div className="grid grid-cols-1 gap-3 xl:grid-cols-[240px_1fr_270px]">
-      {/* Izquierda: iconos y capas */}
-      <div className="card space-y-3 p-3 xl:max-h-[calc(100dvh-9rem)] xl:overflow-y-auto">
-        <div className="seg w-full">
-          <button className={`flex-1 ${tab === "iconos" ? "on" : ""}`} onClick={() => setTab("iconos")}>Iconos</button>
-          <button className={`flex-1 ${tab === "capas" ? "on" : ""}`} onClick={() => setTab("capas")}>Capas</button>
-        </div>
-        {tab === "iconos" ? (
-          <>
-            <input className="input text-sm" placeholder="Buscar icono…" value={q} onChange={(e) => setQ(e.target.value)} />
-            <button className="btn-secondary w-full text-xs" onClick={() => fileIn.current?.click()}>+ Subir mi icono</button>
-            <input ref={fileIn} type="file" accept="image/*" className="hidden" onChange={(e) => { void upload(e.target.files?.[0]); e.target.value = ""; }} />
-            {cats.map((c) => {
-              const list = icons.filter((i) => i.categoria === c && (!q2 || i.name.toLowerCase().includes(q2)));
-              if (!list.length) return null;
-              return (
-                <div key={c}>
-                  <p className="mb-1 text-[11px] font-semibold text-slate-500">{c}</p>
-                  <div className="grid grid-cols-3 gap-1.5">
-                    {list.map((i) => (
-                      <button key={i.id} type="button" title={`${i.name}: clic para elegirlo y luego clic o arrastre en el lienzo (doble clic lo pone al centro)`} draggable onDragStart={(e) => e.dataTransfer.setData("text/icon-id", i.id)} onClick={() => void armIcon(i.id)} onDoubleClick={() => void addIcon(i.id)} className={`flex h-14 items-center justify-center rounded-lg p-1 hover:bg-slate-200/80 ${tool === "icon" && pendingIcon?.id === i.id ? "bg-brand-500/20 ring-2 ring-brand-500" : "bg-slate-100/70"}`}>
-                        <img loading="lazy" decoding="async" src={iconUrl(i.id)} alt={i.name} className="max-h-full max-w-full object-contain" draggable={false} />
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              );
-            })}
-            {icons.length === 0 && <p className="text-xs text-slate-500">Cargando iconos…</p>}
-          </>
-        ) : (
-          <ul className="space-y-0.5">
-            {[...els].reverse().map((e) => (
-              <li key={e.id} className={`flex items-center gap-1 rounded-md px-1.5 py-1 text-xs ${sel.includes(e.id) ? "bg-brand-500/15 font-semibold" : "hover:bg-slate-100"}`}>
-                <button className="min-w-0 flex-1 truncate text-left" onClick={(ev) => setSel(ev.shiftKey ? [...new Set([...sel, e.id])] : [e.id])}>{label(e, icons)}</button>
-                <button className="text-slate-400 hover:text-slate-700" title={e.locked ? "Desbloquear" : "Bloquear"} onClick={() => setEls(els.map((x) => (x.id === e.id ? { ...x, locked: !x.locked } : x)))}>{e.locked ? "🔒" : "🔓"}</button>
-              </li>
-            ))}
-          </ul>
-        )}
+    <div className="flex min-w-0 flex-col gap-2">
+      <input ref={fileIn} type="file" accept="image/*" className="hidden" onChange={(e) => { void upload(e.target.files?.[0]); e.target.value = ""; }} />
+
+      {/* Barra superior (como Canva / PowerPoint): una sola fila, se desliza de lado en pantallas pequeñas */}
+      <div className="card flex items-center gap-0.5 overflow-x-auto !p-1.5 [scrollbar-width:none]" role="toolbar" aria-label="Herramientas de la gráfica">
+        <button className={ib(tool === "select")} onClick={() => setTool("select")} title="Seleccionar (V)" aria-label="Seleccionar"><ToolIcon name="select" /></button>
+        <button className={ib(tool === "text")} onClick={() => setTool("text")} title="Texto: clic o arrastra en el lienzo (T)" aria-label="Texto"><ToolIcon name="text" /></button>
+        <button className={ib(SHAPE_TOOLS.includes(tool))} onClick={(e) => open("formas", e)} title="Formas" aria-label="Formas" aria-haspopup="menu"><ToolIcon name={shapeNow} /></button>
+        <button className={ib(tool === "line")} onClick={() => setTool("line")} title="Línea: si empiezas o terminas sobre un icono se une a él (L)" aria-label="Línea"><ToolIcon name="line" /></button>
+        <button className={ib(tool === "arrow")} onClick={() => setTool("arrow")} title="Flecha: si empiezas o terminas sobre un icono se une a él (A)" aria-label="Flecha"><ToolIcon name="arrow" /></button>
+        <button className={ib(false)} onClick={(e) => open("tabla", e)} title="Insertar tabla" aria-label="Insertar tabla" aria-haspopup="menu"><ToolIcon name="table" /></button>
+        <button className={ib(false)} onClick={() => fileIn.current?.click()} title="Subir mi icono o imagen" aria-label="Subir imagen"><ToolIcon name="image" /></button>
+        <button className={ib(false)} onClick={() => connect(true)} disabled={sel.length !== 2} title="Unir los 2 elementos elegidos con una flecha" aria-label="Unir con flecha"><ToolIcon name="connect" /></button>
+        {sep}
+        <button className={ib()} onClick={hist.undo} disabled={!hist.canUndo} title="Deshacer (Ctrl+Z)" aria-label="Deshacer"><ToolIcon name="undo" /></button>
+        <button className={ib()} onClick={hist.redo} disabled={!hist.canRedo} title="Rehacer (Ctrl+Y)" aria-label="Rehacer"><ToolIcon name="redo" /></button>
+        {sep}
+        <button className={ib()} onClick={copy} disabled={!sel.length} title="Copiar (Ctrl+C)" aria-label="Copiar"><ToolIcon name="copy" /></button>
+        <button className={ib()} onClick={paste} title="Pegar (Ctrl+V)" aria-label="Pegar"><ToolIcon name="paste" /></button>
+        <button className={ib()} onClick={duplicate} disabled={!sel.length} title="Duplicar (Ctrl+D)" aria-label="Duplicar"><ToolIcon name="plus" /></button>
+        <button className={ib()} onClick={rotate90} disabled={!sel.length} title="Girar 90°" aria-label="Girar 90°"><ToolIcon name="rotate" /></button>
+        <button className={ib(menu?.name === "organizar")} onClick={(e) => open("organizar", e)} disabled={!sel.length} title="Organizar: orden, alinear, bloquear" aria-label="Organizar" aria-haspopup="menu"><ToolIcon name="order" /></button>
+        <button className={`${ib()} hover:!bg-red-100 hover:!text-red-600`} onClick={remove} disabled={!sel.length} title="Eliminar (Supr)" aria-label="Eliminar"><ToolIcon name="trash" /></button>
+        <span className="min-w-2 flex-1" />
+        <button className={ib()} onClick={() => setZoom((z) => Math.max(0.5, +(z - 0.25).toFixed(2)))} title="Alejar" aria-label="Alejar">−</button>
+        <button className="h-9 shrink-0 rounded-lg px-2 text-xs font-medium text-slate-700 hover:bg-slate-200/80 dark:text-slate-200" onClick={() => setZoom(1)} title="Ajustar al ancho">{Math.round(scale * 100)}%</button>
+        <button className={ib()} onClick={() => setZoom((z) => Math.min(3, +(z + 0.25).toFixed(2)))} title="Acercar" aria-label="Acercar">+</button>
+        {sep}
+        <button className={ib(propsOpen)} onClick={() => setPropsOpen(!propsOpen)} title={propsOpen ? "Ocultar propiedades" : "Mostrar propiedades"} aria-label="Propiedades" aria-pressed={propsOpen}><ToolIcon name="panel" /></button>
       </div>
 
-      {/* Centro: barra y lienzo */}
-      <div className="min-w-0 space-y-2">
-        <div className="card flex flex-wrap items-center gap-1.5 p-2">
-          <button className={tb("select")} onClick={() => setTool("select")} title="Seleccionar (V)" aria-label="Seleccionar"><ToolIcon name="select" /></button>
-          <button className={tb("text")} onClick={() => setTool("text")} title="Texto: clic o arrastra en el lienzo (T)" aria-label="Texto"><ToolIcon name="text" /></button>
-          <button className={tb("rect")} onClick={() => setTool("rect")} title="Rectángulo (R)" aria-label="Rectángulo"><ToolIcon name="rect" /></button>
-          <button className={tb("round")} onClick={() => setTool("round")} title="Rectángulo redondeado" aria-label="Rectángulo redondeado"><ToolIcon name="round" /></button>
-          <button className={tb("ellipse")} onClick={() => setTool("ellipse")} title="Elipse (O)" aria-label="Elipse"><ToolIcon name="ellipse" /></button>
-          <button className={tb("diamond")} onClick={() => setTool("diamond")} title="Rombo" aria-label="Rombo"><ToolIcon name="diamond" /></button>
-          <button className={tb("triangle")} onClick={() => setTool("triangle")} title="Triángulo" aria-label="Triángulo"><ToolIcon name="triangle" /></button>
-          <span className="mx-1 h-5 w-px bg-slate-300" />
-          <button className={tb("line")} onClick={() => setTool("line")} title="Línea: arrastra; si empiezas o terminas sobre un icono se une a él (L)" aria-label="Línea"><ToolIcon name="line" /></button>
-          <button className={tb("arrow")} onClick={() => setTool("arrow")} title="Flecha: arrastra; si empiezas o terminas sobre un icono se une a él (A)" aria-label="Flecha"><ToolIcon name="arrow" /></button>
-          <button className={btn} onClick={() => connect(true)} disabled={sel.length !== 2} title="Unir los 2 elementos elegidos con una flecha" aria-label="Unir con flecha"><ToolIcon name="connect" /></button>
-          <span className="mx-1 h-5 w-px bg-slate-300" />
-          <button className={btn} onClick={hist.undo} disabled={!hist.canUndo} title="Deshacer (Ctrl+Z)">↶</button>
-          <button className={btn} onClick={hist.redo} disabled={!hist.canRedo} title="Rehacer (Ctrl+Y)">↷</button>
-          <span className="mx-1 h-5 w-px bg-slate-300" />
-          <button className={btn} onClick={duplicate} disabled={!sel.length} title="Duplicar (Ctrl+D)">Duplicar</button>
-          <button className={btn} onClick={() => order("front")} disabled={!sel.length}>Al frente</button>
-          <button className={btn} onClick={() => order("back")} disabled={!sel.length}>Al fondo</button>
-          <button className="btn-danger px-3 py-1.5 text-xs" onClick={remove} disabled={!sel.length}>Eliminar</button>
-          <span className="flex-1" />
-          <button className={btn} onClick={() => setZoom((z) => Math.max(0.5, +(z - 0.25).toFixed(2)))}>−</button>
-          <button className={btn} onClick={() => setZoom(1)} title="Ajustar al ancho">{Math.round(scale * 100)}%</button>
-          <button className={btn} onClick={() => setZoom((z) => Math.min(3, +(z + 0.25).toFixed(2)))}>+</button>
+      {menu && (
+        <>
+          <div className="fixed inset-0 z-[70]" onClick={() => setMenu(null)} aria-hidden="true" />
+          <div role="menu" className="pop-solid fixed z-[71] w-64 rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl dark:border-slate-700" style={{ left: menu.left, top: menu.top }}>
+            {menu.name === "formas" && (
+              <>
+                {SHAPE_TOOLS.map((t) => <button key={t} role="menuitem" className={`${mi} ${tool === t ? "bg-brand-500/15 font-semibold" : ""}`} onClick={() => { setTool(t); setMenu(null); }}><ToolIcon name={t} />{TOOL_NAME[t]}</button>)}
+              </>
+            )}
+            {menu.name === "tabla" && (
+              <div className="space-y-2 p-1.5 text-sm text-slate-800 dark:text-slate-100">
+                <p className="text-xs font-semibold">Insertar tabla</p>
+                <div className="flex items-center gap-2">
+                  <label className="flex items-center gap-1 text-xs">Filas<input type="number" min={1} max={12} className="input !h-8 w-16 !py-0 text-xs" value={tblN.r} onChange={(e) => setTblN({ ...tblN, r: Math.max(1, Math.min(12, Number(e.target.value) || 1)) })} /></label>
+                  <label className="flex items-center gap-1 text-xs">Columnas<input type="number" min={1} max={8} className="input !h-8 w-16 !py-0 text-xs" value={tblN.c} onChange={(e) => setTblN({ ...tblN, c: Math.max(1, Math.min(8, Number(e.target.value) || 1)) })} /></label>
+                </div>
+                <button className="btn-primary w-full text-xs" onClick={() => addTable(tblN.r, tblN.c)}>Insertar</button>
+              </div>
+            )}
+            {menu.name === "organizar" && (
+              <>
+                <p className="px-2 pb-0.5 pt-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">Orden</p>
+                <button role="menuitem" className={mi} onClick={() => { order("front"); setMenu(null); }}>Traer al frente</button>
+                <button role="menuitem" className={mi} onClick={() => { order("up"); setMenu(null); }}>Traer adelante</button>
+                <button role="menuitem" className={mi} onClick={() => { order("down"); setMenu(null); }}>Enviar atrás</button>
+                <button role="menuitem" className={mi} onClick={() => { order("back"); setMenu(null); }}>Enviar al fondo</button>
+                <p className="px-2 pb-0.5 pt-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">Alinear (2 o más)</p>
+                <div className="grid grid-cols-3 gap-1 px-1">
+                  {([["l", "Izq."], ["c", "Centro"], ["r", "Der."], ["t", "Arriba"], ["m", "Medio"], ["b", "Abajo"]] as const).map(([k, n]) => <button key={k} className="btn-secondary px-1 py-1 text-[11px]" disabled={sel.length < 2} onClick={() => { align(k); setMenu(null); }}>{n}</button>)}
+                </div>
+                <div className="mt-1 grid grid-cols-2 gap-1 px-1">
+                  <button className="btn-secondary px-1 py-1 text-[11px]" disabled={sel.length < 3} onClick={() => { align("dh"); setMenu(null); }}>Repartir ↔</button>
+                  <button className="btn-secondary px-1 py-1 text-[11px]" disabled={sel.length < 3} onClick={() => { align("dv"); setMenu(null); }}>Repartir ↕</button>
+                </div>
+                <div className="my-1 border-t border-slate-200 dark:border-slate-700" />
+                <button role="menuitem" className={mi} onClick={() => { toggleLock(); setMenu(null); }}>{sel.some((id) => !byId(id)?.locked) ? "🔒 Bloquear" : "🔓 Desbloquear"}</button>
+              </>
+            )}
+          </div>
+        </>
+      )}
+
+      {tool !== "select" && <p className="rounded-lg bg-brand-500/10 px-3 py-1.5 text-xs text-brand-700">
+        {tool === "icon" ? "Icono listo: haz clic en el lienzo para colocarlo, o mantén y arrastra para dibujarlo del tamaño que quieras." : isLineTool(tool) ? `${TOOL_NAME[tool]}: arrastra en el lienzo. Si empiezas o terminas sobre un icono o forma, queda unida y lo sigue al moverlo.` : `${TOOL_NAME[tool]}: haz clic en el lienzo para colocarlo, o mantén y arrastra para dibujarlo del tamaño que quieras.`} Esc cancela.</p>}
+      {styleKind && <StyleBar kind={styleKind} v={styleVals()} on={applyStyle} hint={tool === "select" ? "Cambia lo elegido" : "Estilo para lo que dibujes"} />}
+
+      {/* Área de trabajo: barra de iconos a la izquierda con panel que se abre y se cierra, lienzo en el centro y propiedades a la derecha */}
+      <div className="relative flex gap-2" style={{ height: "calc(100dvh - 12.5rem)", minHeight: 420 }}>
+        <div className="card flex w-[58px] shrink-0 flex-col gap-1 !p-1">
+          {railBtn("iconos", "Iconos", "shapes")}
+          {railBtn("capas", "Capas", "layers")}
+          <button type="button" title="Subir mi icono o imagen" aria-label="Subir imagen" onClick={() => fileIn.current?.click()} className="flex w-full flex-col items-center gap-0.5 rounded-lg px-1 py-2 text-[10px] font-medium text-slate-600 hover:bg-slate-200/80 dark:text-slate-300 dark:hover:bg-slate-700/60"><ToolIcon name="upload" />Subir</button>
         </div>
-        {tool !== "select" && <p className="rounded-lg bg-brand-500/10 px-3 py-1.5 text-xs text-brand-700">
-          {tool === "icon" ? "Icono listo: haz clic en el lienzo para colocarlo, o mantén y arrastra para dibujarlo del tamaño que quieras." : isLineTool(tool) ? `${TOOL_NAME[tool]}: arrastra en el lienzo. Si empiezas o terminas sobre un icono o forma, queda unida y lo sigue al moverlo.` : `${TOOL_NAME[tool]}: haz clic en el lienzo para colocarlo, o mantén y arrastra para dibujarlo del tamaño que quieras.`} Esc cancela.</p>}
-        {styleKind && <StyleBar kind={styleKind} v={styleVals()} on={applyStyle} hint={tool === "select" ? "Cambia lo elegido" : "Estilo para lo que dibujes"} />}
-        <div ref={wrap} className="overflow-auto rounded-xl border border-slate-300 bg-slate-200/60" style={{ maxHeight: "calc(100dvh - 12rem)" }}>
+
+        {panelOpen && (
+          <div className="pop-solid card !absolute bottom-0 left-[66px] top-0 z-10 w-[min(17rem,calc(100%-74px))] space-y-2 overflow-y-auto !p-3 shadow-xl xl:!static xl:z-auto xl:w-60 xl:shrink-0 xl:shadow-none">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-semibold">{tab === "iconos" ? "Iconos" : "Capas"}</h3>
+              <button className="grid h-6 w-6 place-items-center rounded text-slate-500 hover:bg-slate-200/80" onClick={() => setPanelOpen(false)} aria-label="Cerrar panel">✕</button>
+            </div>
+            {tab === "iconos" ? iconsPanel : layersPanel}
+          </div>
+        )}
+
+        <div ref={wrap} className="min-w-0 flex-1 overflow-auto rounded-xl border border-slate-300 bg-slate-200/60 dark:border-slate-700 dark:bg-slate-800/60">
           <div style={{ width: doc.w * scale, height: doc.h * scale, position: "relative" }}>
             <div ref={stage} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp} onDoubleClick={onDbl} onDragOver={(e) => e.preventDefault()} onDrop={onDrop}
               style={{ position: "absolute", left: 0, top: 0, width: doc.w, height: doc.h, transform: `scale(${scale})`, transformOrigin: "0 0", background: "#fff", touchAction: "none", userSelect: "none", cursor: tool === "select" ? "default" : "crosshair", boxShadow: "0 2px 12px rgba(0,0,0,.18)" }}>
@@ -670,39 +791,18 @@ export default function Editor({ doc, fields, hist }: { doc: Doc; fields: Fields
             </div>
           </div>
         </div>
-        <p className="text-[11px] text-slate-500">Clic para elegir · arrastra para mover · esquinas para cambiar tamaño · doble clic en un texto para escribir · Shift para elegir varios · Ctrl+Z deshace.</p>
-      </div>
 
-      {/* Derecha: propiedades */}
-      <div className="card space-y-2 p-3 xl:max-h-[calc(100dvh-9rem)] xl:overflow-y-auto">
-        <h3 className="text-sm font-semibold text-slate-800">{sel.length > 1 ? `${sel.length} elementos` : one ? label(one, icons) : "Propiedades"}</h3>
-        {sel.length > 1 ? (
-          <div className="space-y-2">
-            <p className="text-xs text-slate-500">Arrástralos juntos, duplícalos o elimínalos. Elige uno solo para editar sus detalles.</p>
-            <p className="text-[11px] font-semibold text-slate-600">Alinear</p>
-            <div className="grid grid-cols-3 gap-1">
-              {([["l", "Izquierda"], ["c", "Centro"], ["r", "Derecha"], ["t", "Arriba"], ["m", "Medio"], ["b", "Abajo"]] as const).map(([k, n]) => <button key={k} className="btn-secondary px-1 py-1 text-[11px]" onClick={() => align(k)}>{n}</button>)}
+        {propsOpen && (
+          <div className="pop-solid card !absolute bottom-0 right-0 top-0 z-10 w-[min(18rem,86%)] space-y-2 overflow-y-auto !p-3 shadow-xl xl:!static xl:z-auto xl:w-[270px] xl:shrink-0 xl:shadow-none">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-semibold">{sel.length > 1 ? `${sel.length} elementos` : one ? label(one, icons) : "Propiedades"}</h3>
+              <button className="grid h-6 w-6 place-items-center rounded text-slate-500 hover:bg-slate-200/80 xl:hidden" onClick={() => setPropsOpen(false)} aria-label="Cerrar propiedades">✕</button>
             </div>
-            <div className="grid grid-cols-2 gap-1">
-              <button className="btn-secondary px-1 py-1 text-[11px]" disabled={sel.length < 3} onClick={() => align("dh")}>Repartir ↔</button>
-              <button className="btn-secondary px-1 py-1 text-[11px]" disabled={sel.length < 3} onClick={() => align("dv")}>Repartir ↕</button>
-            </div>
-            {sel.length === 2 && (
-              <>
-                <p className="text-[11px] font-semibold text-slate-600">Unir los dos</p>
-                <div className="grid grid-cols-2 gap-1">
-                  <button className="btn-secondary px-1 py-1 text-[11px]" onClick={() => connect(false)}>Con línea</button>
-                  <button className="btn-secondary px-1 py-1 text-[11px]" onClick={() => connect(true)}>Con flecha</button>
-                </div>
-              </>
-            )}
+            {propsPanel}
           </div>
-        ) : (
-          <PropsPanel el={one} selCell={selCell} setSelCell={setSelCell}
-            p={(patch) => one && patchIds([one.id], (e) => ({ ...e, ...patch } as El))}
-            onReplaceIcon={(id) => one && patchIds([one.id], (e) => ({ ...e, icon: id } as El))} />
         )}
       </div>
+      <p className="text-[11px] text-slate-500">Clic para elegir · arrastra para mover · esquinas para cambiar tamaño · doble clic en un texto para escribir · Shift para elegir varios · Ctrl+Z deshace.</p>
     </div>
   );
 }
