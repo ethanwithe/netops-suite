@@ -605,13 +605,13 @@ export default function Editor({ doc, fields, hist }: { doc: Doc; fields: Fields
     const r = ev.currentTarget.getBoundingClientRect();
     setMenu({ name, left: Math.max(8, Math.min(r.left, window.innerWidth - 268)), top: r.bottom + 6 });
   };
-  const ib = (on = false) => `grid h-9 w-9 shrink-0 place-items-center rounded-lg text-slate-700 transition-colors disabled:opacity-35 dark:text-slate-200 ${on ? "!bg-brand-600 !text-white" : "hover:bg-slate-200/80 dark:hover:bg-slate-700/60"}`;
-  const sep = <span className="mx-0.5 h-6 w-px shrink-0 bg-slate-300 dark:bg-slate-600" />;
-  const mi = "flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-sm text-slate-800 hover:bg-slate-100 disabled:opacity-35 dark:text-slate-100 dark:hover:bg-slate-800";
+  const ib = (on = false) => `grid h-9 w-9 shrink-0 place-items-center rounded-lg text-slate-700 transition-colors disabled:opacity-35 ${on ? "!bg-brand-600 !text-white" : "hover:bg-slate-200/80"}`;
+  const sep = <span className="mx-0.5 h-6 w-px shrink-0 bg-slate-300" />;
+  const mi = "flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-sm text-slate-800 hover:bg-slate-100 disabled:opacity-35";
   const shapeNow = SHAPE_TOOLS.includes(tool) ? tool : "rect";
   const railBtn = (id: "iconos" | "capas", label: string, icon: string) => (
     <button type="button" title={label} aria-label={label} onClick={() => { if (panelOpen && tab === id) setPanelOpen(false); else { setTab(id); setPanelOpen(true); } }}
-      className={`flex w-full flex-col items-center gap-0.5 rounded-lg px-1 py-2 text-[10px] font-medium transition-colors ${panelOpen && tab === id ? "bg-brand-600 text-white" : "text-slate-600 hover:bg-slate-200/80 dark:text-slate-300 dark:hover:bg-slate-700/60"}`}>
+      className={`flex w-full flex-col items-center gap-0.5 rounded-lg px-1 py-2 text-[10px] font-medium transition-colors ${panelOpen && tab === id ? "bg-brand-600 text-white" : "text-slate-600 hover:bg-slate-200/80"}`}>
       <ToolIcon name={icon} />{label}
     </button>
   );
@@ -628,7 +628,7 @@ export default function Editor({ doc, fields, hist }: { doc: Doc; fields: Fields
             <p className="mb-1 text-[11px] font-semibold text-slate-500">{c}</p>
             <div className="grid grid-cols-3 gap-1.5">
               {list.map((i) => (
-                <button key={i.id} type="button" title={`${i.name}: clic para elegirlo y luego clic o arrastre en el lienzo (doble clic lo pone al centro)`} draggable onDragStart={(e) => e.dataTransfer.setData("text/icon-id", i.id)} onClick={() => void armIcon(i.id)} onDoubleClick={() => void addIcon(i.id)} className={`flex h-14 items-center justify-center rounded-lg p-1 hover:bg-slate-200/80 ${tool === "icon" && pendingIcon?.id === i.id ? "bg-brand-500/20 ring-2 ring-brand-500" : "bg-slate-100/70 dark:bg-slate-800/60"}`}>
+                <button key={i.id} type="button" title={`${i.name}: clic para elegirlo y luego clic o arrastre en el lienzo (doble clic lo pone al centro)`} draggable onDragStart={(e) => e.dataTransfer.setData("text/icon-id", i.id)} onClick={() => void armIcon(i.id)} onDoubleClick={() => void addIcon(i.id)} className={`flex h-14 items-center justify-center rounded-lg p-1 hover:bg-slate-200/80 ${tool === "icon" && pendingIcon?.id === i.id ? "bg-brand-500/20 ring-2 ring-brand-500" : "bg-slate-100/70"}`}>
                   <img loading="lazy" decoding="async" src={iconUrl(i.id)} alt={i.name} className="max-h-full max-w-full object-contain" draggable={false} />
                 </button>
               ))}
@@ -643,7 +643,7 @@ export default function Editor({ doc, fields, hist }: { doc: Doc; fields: Fields
     <ul className="space-y-0.5">
       {els.length === 0 && <li className="text-xs text-slate-500">Todavía no hay elementos.</li>}
       {[...els].reverse().map((e) => (
-        <li key={e.id} className={`flex items-center gap-1 rounded-md px-1.5 py-1 text-xs ${sel.includes(e.id) ? "bg-brand-500/15 font-semibold" : "hover:bg-slate-100 dark:hover:bg-slate-800"}`}>
+        <li key={e.id} className={`flex items-center gap-1 rounded-md px-1.5 py-1 text-xs ${sel.includes(e.id) ? "bg-brand-500/15 font-semibold" : "hover:bg-slate-100"}`}>
           <button className="min-w-0 flex-1 truncate text-left" onClick={(ev) => setSel(ev.shiftKey ? [...new Set([...sel, e.id])] : [e.id])}>{label(e, icons)}</button>
           <button className="text-slate-400 hover:text-slate-700" title={e.locked ? "Desbloquear" : "Bloquear"} onClick={() => setEls(els.map((x) => (x.id === e.id ? { ...x, locked: !x.locked } : x)))}>{e.locked ? "🔒" : "🔓"}</button>
         </li>
@@ -703,7 +703,7 @@ export default function Editor({ doc, fields, hist }: { doc: Doc; fields: Fields
         <button className={`${ib()} hover:!bg-red-100 hover:!text-red-600`} onClick={remove} disabled={!sel.length} title="Eliminar (Supr)" aria-label="Eliminar"><ToolIcon name="trash" /></button>
         <span className="min-w-2 flex-1" />
         <button className={ib()} onClick={() => setZoom((z) => Math.max(0.5, +(z - 0.25).toFixed(2)))} title="Alejar" aria-label="Alejar">−</button>
-        <button className="h-9 shrink-0 rounded-lg px-2 text-xs font-medium text-slate-700 hover:bg-slate-200/80 dark:text-slate-200" onClick={() => setZoom(1)} title="Ajustar al ancho">{Math.round(scale * 100)}%</button>
+        <button className="h-9 shrink-0 rounded-lg px-2 text-xs font-medium text-slate-700 hover:bg-slate-200/80" onClick={() => setZoom(1)} title="Ajustar al ancho">{Math.round(scale * 100)}%</button>
         <button className={ib()} onClick={() => setZoom((z) => Math.min(3, +(z + 0.25).toFixed(2)))} title="Acercar" aria-label="Acercar">+</button>
         {sep}
         <button className={ib(propsOpen)} onClick={() => setPropsOpen(!propsOpen)} title={propsOpen ? "Ocultar propiedades" : "Mostrar propiedades"} aria-label="Propiedades" aria-pressed={propsOpen}><ToolIcon name="panel" /></button>
@@ -712,14 +712,14 @@ export default function Editor({ doc, fields, hist }: { doc: Doc; fields: Fields
       {menu && (
         <>
           <div className="fixed inset-0 z-[70]" onClick={() => setMenu(null)} aria-hidden="true" />
-          <div role="menu" className="pop-solid fixed z-[71] w-64 rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl dark:border-slate-700" style={{ left: menu.left, top: menu.top }}>
+          <div role="menu" className="pop-solid fixed z-[71] w-64 rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl" style={{ left: menu.left, top: menu.top }}>
             {menu.name === "formas" && (
               <>
                 {SHAPE_TOOLS.map((t) => <button key={t} role="menuitem" className={`${mi} ${tool === t ? "bg-brand-500/15 font-semibold" : ""}`} onClick={() => { setTool(t); setMenu(null); }}><ToolIcon name={t} />{TOOL_NAME[t]}</button>)}
               </>
             )}
             {menu.name === "tabla" && (
-              <div className="space-y-2 p-1.5 text-sm text-slate-800 dark:text-slate-100">
+              <div className="space-y-2 p-1.5 text-sm text-slate-800">
                 <p className="text-xs font-semibold">Insertar tabla</p>
                 <div className="flex items-center gap-2">
                   <label className="flex items-center gap-1 text-xs">Filas<input type="number" min={1} max={12} className="input !h-8 w-16 !py-0 text-xs" value={tblN.r} onChange={(e) => setTblN({ ...tblN, r: Math.max(1, Math.min(12, Number(e.target.value) || 1)) })} /></label>
@@ -743,7 +743,7 @@ export default function Editor({ doc, fields, hist }: { doc: Doc; fields: Fields
                   <button className="btn-secondary px-1 py-1 text-[11px]" disabled={sel.length < 3} onClick={() => { align("dh"); setMenu(null); }}>Repartir ↔</button>
                   <button className="btn-secondary px-1 py-1 text-[11px]" disabled={sel.length < 3} onClick={() => { align("dv"); setMenu(null); }}>Repartir ↕</button>
                 </div>
-                <div className="my-1 border-t border-slate-200 dark:border-slate-700" />
+                <div className="my-1 border-t border-slate-200" />
                 <button role="menuitem" className={mi} onClick={() => { toggleLock(); setMenu(null); }}>{sel.some((id) => !byId(id)?.locked) ? "🔒 Bloquear" : "🔓 Desbloquear"}</button>
               </>
             )}
@@ -760,7 +760,7 @@ export default function Editor({ doc, fields, hist }: { doc: Doc; fields: Fields
         <div className="card flex w-[58px] shrink-0 flex-col gap-1 !p-1">
           {railBtn("iconos", "Iconos", "shapes")}
           {railBtn("capas", "Capas", "layers")}
-          <button type="button" title="Subir mi icono o imagen" aria-label="Subir imagen" onClick={() => fileIn.current?.click()} className="flex w-full flex-col items-center gap-0.5 rounded-lg px-1 py-2 text-[10px] font-medium text-slate-600 hover:bg-slate-200/80 dark:text-slate-300 dark:hover:bg-slate-700/60"><ToolIcon name="upload" />Subir</button>
+          <button type="button" title="Subir mi icono o imagen" aria-label="Subir imagen" onClick={() => fileIn.current?.click()} className="flex w-full flex-col items-center gap-0.5 rounded-lg px-1 py-2 text-[10px] font-medium text-slate-600 hover:bg-slate-200/80"><ToolIcon name="upload" />Subir</button>
         </div>
 
         {panelOpen && (
@@ -773,7 +773,7 @@ export default function Editor({ doc, fields, hist }: { doc: Doc; fields: Fields
           </div>
         )}
 
-        <div ref={wrap} className="min-w-0 flex-1 overflow-auto rounded-xl border border-slate-300 bg-slate-200/60 dark:border-slate-700 dark:bg-slate-800/60">
+        <div ref={wrap} className="min-w-0 flex-1 overflow-auto rounded-xl border border-slate-300 bg-slate-200/60">
           <div style={{ width: doc.w * scale, height: doc.h * scale, position: "relative" }}>
             <div ref={stage} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp} onDoubleClick={onDbl} onDragOver={(e) => e.preventDefault()} onDrop={onDrop}
               style={{ position: "absolute", left: 0, top: 0, width: doc.w, height: doc.h, transform: `scale(${scale})`, transformOrigin: "0 0", background: "#fff", touchAction: "none", userSelect: "none", cursor: tool === "select" ? "default" : "crosshair", boxShadow: "0 2px 12px rgba(0,0,0,.18)" }}>

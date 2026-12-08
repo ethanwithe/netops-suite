@@ -128,7 +128,7 @@ export default function TrafficGenPanel({ onRunning }: { onRunning?: (r: boolean
         </div>
         {!items.length && <p className="text-xs text-slate-500">Configura el puerto y crea un ítem: Ethernet + IPv4 + ICMP con MAC/IP de origen y destino y el ancho de banda a saturar.</p>}
         {items.map((i) => (
-          <div key={i.id} className="flex flex-wrap items-center gap-2 rounded border border-slate-200 px-2 py-1.5 dark:border-slate-700">
+          <div key={i.id} className="flex flex-wrap items-center gap-2 rounded border border-slate-200 px-2 py-1.5">
             <input type="checkbox" checked={i.activo} disabled={running} onChange={(e) => setItems((p) => p.map((x) => x.id === i.id ? { ...x, activo: e.target.checked } : x))} />
             <span className="font-medium">{i.nombre}</span>
             <span className="text-xs text-slate-500">{i.src_ip} ({i.src_mac}) → {i.dst_ip} ({i.dst_mac}) · {i.size} B · {i.mbps} Mbps{bidir ? ` ↔ ${i.mbps_rev || i.mbps} Mbps` : ""}</span>
@@ -164,7 +164,7 @@ export default function TrafficGenPanel({ onRunning }: { onRunning?: (r: boolean
             </tr></thead>
             <tbody>
               {st.flujos.map((f) => (
-                <tr key={f.id} className="border-t border-slate-100 dark:border-slate-800">
+                <tr key={f.id} className="border-t border-slate-100">
                   <td className="font-medium">{f.nombre}</td>
                   <td>{f.objetivo_mbps} Mbps</td>
                   <td>{f.tx_mbps} Mbps</td>
@@ -187,7 +187,7 @@ export default function TrafficGenPanel({ onRunning }: { onRunning?: (r: boolean
             <div className="font-semibold">Ítem de tráfico</div>
             <div className="grid grid-cols-2 gap-2">
               <label className="col-span-2">Nombre<input className="input" value={edit.nombre} onChange={(e) => set("nombre", e.target.value)} /></label>
-              <div className="col-span-2 rounded bg-slate-100 px-2 py-1 text-xs dark:bg-slate-800">Capa 2: Ethernet II · Capa 3: IPv4 · Protocolo: ICMP (echo)</div>
+              <div className="col-span-2 rounded bg-slate-100 px-2 py-1 text-xs">Capa 2: Ethernet II · Capa 3: IPv4 · Protocolo: ICMP (echo)</div>
               <label>MAC origen<input className="input" value={edit.src_mac} onChange={(e) => set("src_mac", e.target.value)} placeholder="00:11:22:33:44:55" /></label>
               <label>MAC destino<input className="input" value={edit.dst_mac} onChange={(e) => set("dst_mac", e.target.value)} placeholder="aa:bb:cc:dd:ee:ff" /></label>
               <label>IP origen<input className="input" value={edit.src_ip} onChange={(e) => set("src_ip", e.target.value)} /></label>

@@ -42,7 +42,7 @@ export default function TenantPage() {
       {ret.items.length > 0 && (
         <div className="card text-sm">
           <div className="mb-1 font-semibold">Próximos a borrarse (5 días)</div>
-          <ul className="text-xs">{ret.items.map((i) => <li key={i.id} className="border-t border-slate-100 py-0.5 dark:border-slate-800">SOT {i.sot} · {i.nombre || "(sin nombre)"} · {i.days_left <= 0 ? "se borra en la próxima revisión" : `en ${i.days_left} d`} ({new Date(i.expires).toLocaleDateString()})</li>)}</ul>
+          <ul className="text-xs">{ret.items.map((i) => <li key={i.id} className="border-t border-slate-100 py-0.5">SOT {i.sot} · {i.nombre || "(sin nombre)"} · {i.days_left <= 0 ? "se borra en la próxima revisión" : `en ${i.days_left} d`} ({new Date(i.expires).toLocaleDateString()})</li>)}</ul>
           <p className="mt-1 text-[11px] text-slate-500">Descarga lo que necesites antes de esa fecha. Trabajar en un cliente reinicia su tiempo.</p>
         </div>
       )}
@@ -63,9 +63,9 @@ export default function TenantPage() {
         <div className="card text-sm">
           <div className="mb-1 font-semibold">Solicitudes</div>
           {reqs.map((r) => (
-            <div key={r.id} className="flex flex-wrap items-center gap-2 border-t border-slate-100 py-1 text-xs dark:border-slate-800">
+            <div key={r.id} className="flex flex-wrap items-center gap-2 border-t border-slate-100 py-1 text-xs">
               <span>{new Date(r.created_at).toLocaleDateString()} · {r.from_name} · {r.kind === "retention" ? `+${r.days} días` : r.kind}{r.message ? ` · ${r.message}` : ""}</span>
-              <span className="rounded bg-slate-100 px-1.5 dark:bg-slate-800">{ST[r.status] || r.status}</span>
+              <span className="rounded bg-slate-100 px-1.5">{ST[r.status] || r.status}</span>
               {me?.role === "superadmin" && r.status === "pending" && r.to_level === "superadmin" && (
                 <span className="ml-auto flex gap-2"><button className="text-brand-600 hover:underline" onClick={() => void decide(r, "forward")}>Reenviar al dueño</button><button className="text-red-500 hover:underline" onClick={() => void decide(r, "reject")}>Rechazar</button></span>
               )}
