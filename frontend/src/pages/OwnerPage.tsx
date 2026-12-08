@@ -90,7 +90,7 @@ function TenantForm({ t, feats, onClose, onSaved }: { t: Tenant | null; feats: F
         <div className="text-base font-semibold">{t ? "Editar contrata" : "Nueva contrata"}</div>
         <label className="block text-sm">Nombre<input className="input mt-1" value={name} onChange={(e) => setName(e.target.value)} /></label>
         {!t && (
-          <div className="rounded border border-slate-200 p-2 text-sm dark:border-slate-700">
+          <div className="rounded border border-slate-200 p-2 text-sm">
             <div className="mb-1 font-medium">Licencia de uso</div>
             <div className="flex flex-wrap items-center gap-2">
               <input className="input w-20" disabled={noLic} value={amount} onChange={(e) => setAmount(e.target.value.replace(/\D/g, ""))} />
@@ -99,7 +99,7 @@ function TenantForm({ t, feats, onClose, onSaved }: { t: Tenant | null; feats: F
             </div>
           </div>
         )}
-        <div className="rounded border border-slate-200 p-2 text-sm dark:border-slate-700">
+        <div className="rounded border border-slate-200 p-2 text-sm">
           <label className="mb-1 flex items-center gap-1.5 font-medium"><input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} />Todas las funciones</label>
           {!all && <div className="grid grid-cols-1 gap-1 sm:grid-cols-2">{feats.map((f) => (
             <label key={f.key} className="flex items-center gap-1.5 text-xs"><input type="checkbox" checked={sel.includes(f.key)} onChange={(e) => setSel((p) => e.target.checked ? [...p, f.key] : p.filter((x) => x !== f.key))} />{f.label}</label>
@@ -114,7 +114,7 @@ function TenantForm({ t, feats, onClose, onSaved }: { t: Tenant | null; feats: F
           <label className="flex items-center gap-2">Color de acento<input type="color" value={accent || "#38d0f7"} onChange={(e) => setAccent(e.target.value)} />
             {accent && <button className="text-xs text-slate-500 underline" onClick={() => setAccent("")}>quitar</button>}</label>
         </div>
-        <div className="space-y-2 rounded border border-slate-200 p-2 text-sm dark:border-slate-700">
+        <div className="space-y-2 rounded border border-slate-200 p-2 text-sm">
           <div className="font-medium">Documentos y archivos de esta contrata</div>
           <div className="flex flex-wrap items-center gap-3">
             <label className="flex items-center gap-2 text-xs">Color del título (PDF/Word)<input type="color" value={hcolor || "#2f5496"} onChange={(e) => setHcolor(e.target.value)} />{hcolor && <button className="underline" onClick={() => setHcolor("")}>quitar</button>}</label>
@@ -124,7 +124,7 @@ function TenantForm({ t, feats, onClose, onSaved }: { t: Tenant | null; feats: F
           <input className="input" placeholder="Carpeta de cliente en Archivos (por defecto: SOT {sot} CID {cid} {cliente})" value={dfolder} onChange={(e) => setDfolder(e.target.value)} />
           <p className="text-[11px] text-slate-500">Datos para la carpeta: {"{sot} {cid} {cliente} {proyecto} {fecha}"}. Lo que falte se omite.</p>
         </div>
-        <div className="space-y-1 rounded border border-slate-200 p-2 text-sm dark:border-slate-700">
+        <div className="space-y-1 rounded border border-slate-200 p-2 text-sm">
           <div className="font-medium">Ventanas extra del menú (enlaces https)</div>
           {menu.map((m, i) => (
             <div key={i} className="flex gap-2">
@@ -136,7 +136,7 @@ function TenantForm({ t, feats, onClose, onSaved }: { t: Tenant | null; feats: F
           {menu.length < 10 && <button className="btn-secondary text-xs" onClick={() => setMenu((p) => [...p, { label: "", url: "" }])}>Agregar ventana</button>}
         </div>
         {!t && (
-          <div className="rounded border border-slate-200 p-2 text-sm dark:border-slate-700">
+          <div className="rounded border border-slate-200 p-2 text-sm">
             <div className="mb-1 font-medium">Primer superadministrador (opcional)</div>
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
               <input className="input" placeholder="usuario" value={au} onChange={(e) => setAu(e.target.value)} />
@@ -191,7 +191,7 @@ function Detail({ t, onChanged }: { t: Tenant; onChanged: () => void }) {
     try { const r = await api.post<{ users: number }>(`/owner/tenants/${t.id}/logout-all`); setMsg(`Sesiones cerradas (${r.data.users} usuarios).`); } catch (e) { setMsg(apiErrorMessage(e, "No se pudo cerrar.")); }
   };
   return (
-    <div className="space-y-3 border-t border-slate-200 pt-3 dark:border-slate-700">
+    <div className="space-y-3 border-t border-slate-200 pt-3">
       <License t={t} onDone={onChanged} />
       <div className="flex flex-wrap items-center gap-2 text-xs">
         <button className="btn-secondary text-xs" onClick={() => void logoutAll()}>Cerrar sesiones de toda la contrata</button>
@@ -202,7 +202,7 @@ function Detail({ t, onChanged }: { t: Tenant; onChanged: () => void }) {
         <table className="w-full text-xs">
           <thead><tr className="text-left text-slate-500"><th>Usuario</th><th>Rol</th><th>Clientes</th><th>Último acceso</th><th>Estado</th><th /></tr></thead>
           <tbody>{users.map((u) => (
-            <tr key={u.id} className="border-t border-slate-100 dark:border-slate-800">
+            <tr key={u.id} className="border-t border-slate-100">
               <td>{u.username}{u.full_name ? ` · ${u.full_name}` : ""}</td><td>{u.role}</td><td>{u.clients}</td>
               <td>{u.last_login ? new Date(u.last_login).toLocaleString() : "nunca"}</td>
               <td className={u.active ? "text-emerald-600" : "text-red-600"}>{u.active ? "Activo" : "Desactivado"}</td>
@@ -226,7 +226,7 @@ function Detail({ t, onChanged }: { t: Tenant; onChanged: () => void }) {
       <div>
         <div className="mb-1 text-sm font-semibold">Actividad reciente</div>
         {!act.length && <p className="text-xs text-slate-400">Sin actividad.</p>}
-        <ul className="max-h-40 overflow-y-auto text-xs">{act.map((a) => <li key={a.id} className="border-t border-slate-100 py-0.5 dark:border-slate-800">{new Date(a.at).toLocaleString()} · {a.username} · {a.action} {a.detail}</li>)}</ul>
+        <ul className="max-h-40 overflow-y-auto text-xs">{act.map((a) => <li key={a.id} className="border-t border-slate-100 py-0.5">{new Date(a.at).toLocaleString()} · {a.username} · {a.action} {a.detail}</li>)}</ul>
       </div>
     </div>
   );
@@ -252,7 +252,7 @@ function Requests({ onDone }: { onDone: () => void }) {
     <div className="card space-y-1">
       <div className="text-sm font-semibold">Solicitudes pendientes ({rows.length})</div>
       {rows.map((r) => (
-        <div key={r.id} className="flex flex-wrap items-center gap-2 border-t border-slate-100 py-1 text-xs dark:border-slate-800">
+        <div key={r.id} className="flex flex-wrap items-center gap-2 border-t border-slate-100 py-1 text-xs">
           <span><b>{r.tenant}</b> · {r.from_name} · {r.kind === "retention" ? `+${r.days} días de guardado` : r.kind}{r.message ? ` · ${r.message}` : ""}</span>
           <span className="ml-auto flex gap-2"><button className="btn-primary text-xs" onClick={() => void go(r, "approve")}>Aprobar</button><button className="btn-secondary text-xs" onClick={() => void go(r, "reject")}>Rechazar</button></span>
         </div>
@@ -305,7 +305,7 @@ function GlobalActivity({ tenants }: { tenants: Tenant[] }) {
             <button className="btn-secondary text-xs" onClick={load}>Actualizar</button>
           </div>
           {!rows.length && <p className="text-xs text-slate-400">Sin resultados.</p>}
-          <ul className="max-h-72 overflow-y-auto text-xs">{rows.map((a) => <li key={a.id} className="border-t border-slate-100 py-0.5 dark:border-slate-800">{new Date(a.at).toLocaleString()} · <b>{a.tenant || "—"}</b> · {a.username} · {a.action} {a.detail}</li>)}</ul>
+          <ul className="max-h-72 overflow-y-auto text-xs">{rows.map((a) => <li key={a.id} className="border-t border-slate-100 py-0.5">{new Date(a.at).toLocaleString()} · <b>{a.tenant || "—"}</b> · {a.username} · {a.action} {a.detail}</li>)}</ul>
         </>
       )}
     </div>

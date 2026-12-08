@@ -56,11 +56,11 @@ export default function FloatWindow({ id, title, onClose, children, front, onFoc
       ref={box}
       role="dialog" data-persist="1" data-compact="1" aria-label={title}
       onPointerDown={onFocus}
-      className={`fixed flex flex-col overflow-hidden rounded-xl border border-slate-300 bg-white shadow-2xl dark:border-slate-600 ${front ? "z-[25]" : "z-[24]"}`}
+      className={`fixed flex flex-col overflow-hidden rounded-xl border border-slate-300 bg-white shadow-2xl ${front ? "z-[25]" : "z-[24]"}`}
       style={{ ...style, minWidth: 300, minHeight: min ? 0 : 200 }}
     >
       <div
-        className="flex shrink-0 cursor-move select-none items-center gap-2 border-b border-slate-200 bg-slate-100 px-3 py-1.5 dark:border-slate-700 dark:bg-slate-800"
+        className="flex shrink-0 cursor-move select-none items-center gap-2 border-b border-slate-200 bg-slate-100 px-3 py-1.5"
         onPointerDown={(e) => { if ((e.target as HTMLElement).closest("button,select,input")) return; if (small || max) return; drag.current = { dx: e.clientX - g.x, dy: e.clientY - g.y }; }}
         onDoubleClick={() => setMax((m) => !m)}
       >

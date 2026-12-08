@@ -19,7 +19,7 @@ export default function SaturadorTabs(props: Props) {
     <div className="space-y-2">
       <div className="flex gap-1 text-sm">
         {([["puerto", "Por puerto (bidireccional)"], ["icmp", "Internet / RPV"]] as const).map(([k, l]) => (
-          <button key={k} onClick={() => setTab(k)} className={`rounded px-3 py-1 ${t === k ? "bg-brand-600 text-white" : "bg-slate-100 dark:bg-slate-800"}`}>{l}</button>
+          <button key={k} onClick={() => setTab(k)} className={`rounded px-3 py-1 ${t === k ? "bg-brand-600 text-white" : "bg-slate-100"}`}>{l}</button>
         ))}
       </div>
       <div className={t === "puerto" ? "" : "hidden"}><TrafficGenPanel onRunning={(r) => { setTgRun(r); if (t === "puerto") props.onRunning?.(r); }} /></div>

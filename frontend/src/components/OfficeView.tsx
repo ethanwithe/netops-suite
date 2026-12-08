@@ -35,7 +35,7 @@ export default function OfficeView({ url, kind, name, fallback }: { url: string;
 
   if (state === "fail") return <iframe src={fallback} title={name} sandbox="" className="h-full w-full max-w-4xl rounded bg-white" />;
   return (
-    <div className="relative h-full w-full overflow-auto rounded bg-slate-200 dark:bg-slate-700">
+    <div className="relative h-full w-full overflow-auto rounded bg-slate-200">
       {state === "load" && <div className="absolute inset-0 flex items-center justify-center text-sm text-slate-600">Abriendo {name}…</div>}
       <div ref={box} className={`office-view mx-auto ${kind === "pptx" ? "max-w-[1100px] space-y-3 p-2" : "py-2"}`} />
     </div>

@@ -141,11 +141,11 @@ export default function DrivePage() {
               </button>
               <button className={`px-2 py-1 text-slate-500 hover:text-slate-900 ${view === "icons" ? "absolute right-0 top-0" : ""}`} aria-label="Acciones" onClick={(e) => { e.stopPropagation(); setMenu(menu === f.path ? null : f.path); }}>⋯</button>
               {menu === f.path && (
-                <div className="absolute right-1 top-8 z-20 w-52 rounded border border-slate-200 bg-white py-1 text-sm shadow-lg dark:border-slate-700 dark:bg-slate-900" onClick={(e) => e.stopPropagation()}>
-                  <button className="block w-full px-3 py-1.5 text-left hover:bg-slate-100 dark:hover:bg-slate-800" onClick={() => { setMenu(null); setPath(f.path); }}>Abrir</button>
-                  <button className="block w-full px-3 py-1.5 text-left hover:bg-slate-100 dark:hover:bg-slate-800" onClick={() => { setMenu(null); void download(zipUrl(f.path), `${f.name}.zip`, f.path); }}>Descargar ZIP</button>
-                  {isClientLevel && <button className="block w-full px-3 py-1.5 text-left hover:bg-slate-100 dark:hover:bg-slate-800" onClick={() => { setMenu(null); setMoveFolder(f); }}>Mover a otro mes o año…</button>}
-                  {isClientLevel && <button className="block w-full px-3 py-1.5 text-left text-red-600 hover:bg-slate-100 dark:hover:bg-slate-800" onClick={() => { setMenu(null); delClient(f); }}>Borrar carpeta</button>}
+                <div className="absolute right-1 top-8 z-20 w-52 rounded border border-slate-200 bg-white py-1 text-sm shadow-lg" onClick={(e) => e.stopPropagation()}>
+                  <button className="block w-full px-3 py-1.5 text-left hover:bg-slate-100" onClick={() => { setMenu(null); setPath(f.path); }}>Abrir</button>
+                  <button className="block w-full px-3 py-1.5 text-left hover:bg-slate-100" onClick={() => { setMenu(null); void download(zipUrl(f.path), `${f.name}.zip`, f.path); }}>Descargar ZIP</button>
+                  {isClientLevel && <button className="block w-full px-3 py-1.5 text-left hover:bg-slate-100" onClick={() => { setMenu(null); setMoveFolder(f); }}>Mover a otro mes o año…</button>}
+                  {isClientLevel && <button className="block w-full px-3 py-1.5 text-left text-red-600 hover:bg-slate-100" onClick={() => { setMenu(null); delClient(f); }}>Borrar carpeta</button>}
                 </div>
               )}
             </div>
@@ -163,7 +163,7 @@ export default function DrivePage() {
               {data.files.map((f) => (
                 <div key={f.name + f.kind + f.url} className="card relative !p-1.5">
                   <button className="block w-full" onClick={() => setOpen(f)} title={dname(f)}>
-                    <span className="flex items-center justify-center overflow-hidden rounded bg-slate-100 dark:bg-slate-800" style={{ height: px * 0.78 }}>
+                    <span className="flex items-center justify-center overflow-hidden rounded bg-slate-100" style={{ height: px * 0.78 }}>
                       {isImg(f) ? <img src={inl(f)} alt={f.name} loading="lazy" className="h-full w-full object-cover" /> : <span style={{ fontSize: px * 0.4 }}>{icon(f)}</span>}
                     </span>
                     <span className="mt-1 block truncate text-xs">{f.kind === "datos" ? f.label : f.name}</span>
@@ -180,7 +180,7 @@ export default function DrivePage() {
                 <Fragment key={f.name + f.kind + f.url}>
                   <div className="card relative flex items-center gap-2 !p-1.5">
                     <button className="flex min-w-0 flex-1 items-center gap-2 text-left" onClick={() => setOpen(f)}>
-                      <span className="flex h-10 w-10 flex-none items-center justify-center overflow-hidden rounded bg-slate-100 text-xl dark:bg-slate-800">
+                      <span className="flex h-10 w-10 flex-none items-center justify-center overflow-hidden rounded bg-slate-100 text-xl">
                         {isImg(f) ? <img src={inl(f)} alt="" loading="lazy" className="h-full w-full object-cover" /> : icon(f)}
                       </span>
                       <span className="min-w-0">
@@ -197,7 +197,7 @@ export default function DrivePage() {
                     {menu === f.url && <FileMenu f={f} onOpen={() => { setMenu(null); setOpen(f); }} onDl={(fmt) => { setMenu(null); void downloadFile(f, fmt); }} onMove={() => { setMenu(null); setMoveFile(f); }} onDel={() => { setMenu(null); delFile(f); }} />}
                   </div>
                   {f.older?.map((o) => (
-                    <div key={o.name} className="ml-6 flex items-center justify-between rounded bg-slate-50 px-2 py-1 text-xs dark:bg-slate-800/40">
+                    <div key={o.name} className="ml-6 flex items-center justify-between rounded bg-slate-50 px-2 py-1 text-xs">
                       <span className="min-w-0 truncate">↳ anterior · {o.name} {o.at}</span>
                       <button className="text-brand-600 hover:underline" onClick={() => void download(o.url, o.name, o.url)}>Descargar</button>
                     </div>
@@ -225,13 +225,13 @@ export default function DrivePage() {
 function FileMenu({ f, onOpen, onDl, onMove, onDel }: { f: DFile; onOpen: () => void; onDl: (fmt?: string) => void; onMove: () => void; onDel: () => void }) {
   const editable = f.kind !== "foto" && f.kind !== "datos";
   return (
-    <div className="pop-solid absolute right-1 top-8 z-20 w-52 rounded border border-slate-200 bg-white py-1 text-sm shadow-lg dark:border-slate-700 dark:bg-slate-900" onClick={(e) => e.stopPropagation()}>
-      <button className="block w-full px-3 py-1.5 text-left hover:bg-slate-100 dark:hover:bg-slate-800" onClick={onOpen}>Abrir</button>
+    <div className="pop-solid absolute right-1 top-8 z-20 w-52 rounded border border-slate-200 bg-white py-1 text-sm shadow-lg" onClick={(e) => e.stopPropagation()}>
+      <button className="block w-full px-3 py-1.5 text-left hover:bg-slate-100" onClick={onOpen}>Abrir</button>
       {f.kind === "datos"
-        ? <>{[["txt", "TXT"], ["docx", "Word"], ["xlsx", "Excel"]].map(([k, l]) => <button key={k} className="block w-full px-3 py-1.5 text-left hover:bg-slate-100 dark:hover:bg-slate-800" onClick={() => onDl(k)}>Descargar como {l}</button>)}</>
-        : <button className="block w-full px-3 py-1.5 text-left hover:bg-slate-100 dark:hover:bg-slate-800" onClick={() => onDl()}>Descargar</button>}
-      {editable && <button className="block w-full px-3 py-1.5 text-left hover:bg-slate-100 dark:hover:bg-slate-800" onClick={onMove}>Mover a otra carpeta…</button>}
-      {editable && <button className="block w-full px-3 py-1.5 text-left text-red-600 hover:bg-slate-100 dark:hover:bg-slate-800" onClick={onDel}>Borrar</button>}
+        ? <>{[["txt", "TXT"], ["docx", "Word"], ["xlsx", "Excel"]].map(([k, l]) => <button key={k} className="block w-full px-3 py-1.5 text-left hover:bg-slate-100" onClick={() => onDl(k)}>Descargar como {l}</button>)}</>
+        : <button className="block w-full px-3 py-1.5 text-left hover:bg-slate-100" onClick={() => onDl()}>Descargar</button>}
+      {editable && <button className="block w-full px-3 py-1.5 text-left hover:bg-slate-100" onClick={onMove}>Mover a otra carpeta…</button>}
+      {editable && <button className="block w-full px-3 py-1.5 text-left text-red-600 hover:bg-slate-100" onClick={onDel}>Borrar</button>}
     </div>
   );
 }
@@ -297,7 +297,7 @@ function MoveFileDialog({ f, fromId, onClose, onDone }: { f: DFile; fromId: stri
     <Sheet title={`Mover «${f.name}» a la carpeta de…`} onClose={onClose}>
       <input className="input" autoFocus placeholder="Buscar cliente por SOT o nombre" value={q} onChange={(e) => setQ(e.target.value)} />
       <ul className="max-h-64 overflow-y-auto">
-        {rows.map((c) => <li key={c.id}><button className="w-full rounded px-2 py-1.5 text-left text-sm hover:bg-slate-100 dark:hover:bg-slate-800" onClick={() => onDone(c.id)}><b>{c.sot ? `SOT ${c.sot}` : "Sin SOT"}</b> · {c.nombre || "(sin nombre)"}</button></li>)}
+        {rows.map((c) => <li key={c.id}><button className="w-full rounded px-2 py-1.5 text-left text-sm hover:bg-slate-100" onClick={() => onDone(c.id)}><b>{c.sot ? `SOT ${c.sot}` : "Sin SOT"}</b> · {c.nombre || "(sin nombre)"}</button></li>)}
         {!rows.length && <li className="px-2 py-1 text-xs text-slate-400">Sin resultados.</li>}
       </ul>
       <div className="flex justify-end"><button className="btn-secondary" onClick={onClose}>Cancelar</button></div>

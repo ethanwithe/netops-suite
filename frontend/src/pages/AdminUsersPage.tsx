@@ -84,14 +84,14 @@ export default function AdminUsersPage() {
       )}
       {error && <p className="text-sm text-red-600">{error}</p>}
       {loading ? <Spinner /> : (
-        <div className="divide-y divide-slate-100 overflow-hidden rounded-lg border border-slate-200 bg-white dark:divide-slate-800 dark:border-slate-700 dark:bg-slate-900">
+        <div className="divide-y divide-slate-100 overflow-hidden rounded-lg border border-slate-200 bg-white">
           {shown.length === 0 && <p className="p-4 text-center text-sm text-slate-400">Ningún usuario coincide.</p>}
           {shown.map((u) => (
-            <div key={u.id} className={`flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-1.5 hover:bg-slate-50 dark:hover:bg-slate-800 ${u.active ? "" : "opacity-60"}`}>
+            <div key={u.id} className={`flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-1.5 hover:bg-slate-50 ${u.active ? "" : "opacity-60"}`}>
               <button className="flex min-w-[170px] flex-1 items-center gap-2 text-left" onClick={() => setEditing(u)} title="Editar">
                 <Avatar me={u} size={28} />
                 <span className="min-w-0">
-                  <span className="block truncate text-sm font-medium text-slate-800 dark:text-slate-100">
+                  <span className="block truncate text-sm font-medium text-slate-800">
                     {u.full_name || "(sin nombre)"} <span className="font-normal text-slate-500">@{u.username}</span>
                   </span>
                   <span className="block truncate text-[11px] text-slate-500">
