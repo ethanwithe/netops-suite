@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import NameTemplateButton from "../components/NameTemplateButton";
+import { getTpl, renderName, useNaming } from "../store/naming";
 import { Navigate, useNavigate, useParams } from "react-router-dom";
 import { api, apiErrorMessage } from "../api/client";
 import ClientPicker from "../components/ClientPicker";
@@ -191,7 +193,9 @@ function GraficaInner({ info, options, remote, reload }: { info: OptionInfo; opt
 
   useSotSync({ sot: fields.sot ?? "", nombre: fields.cliente ?? "", fecha: fields.fecha ?? "", cid: fields.cid ?? "", proy: fields.proyecto ?? "", contrata: fields.empresa ?? "", datos });
 
-  const baseName = `DIAGRAMA-SOT-${(fields.sot || "SIN-SOT").trim()}${fields.cliente ? "_" + fields.cliente.trim().replace(/[^A-Za-z0-9ÁÉÍÓÚÑáéíóúñ]+/g, "_").replace(/^_|_$/g, "") : ""}`;
+  useNaming(); // se vuelve a dibujar si cambia la plantilla
+  const legacyName = `DIAGRAMA-SOT-${(fields.sot || "SIN-SOT").trim()}${fields.cliente ? "_" + fields.cliente.trim().replace(/[^A-Za-z0-9ÁÉÍÓÚÑáéíóúñ]+/g, "_").replace(/^_|_$/g, "") : ""}`;
+  const baseName = renderName(getTpl("grafica"), "grafica", { sot: fields.sot, cid: fields.cid, cliente: fields.cliente, proy: fields.proyecto, contrata: fields.empresa, nombre: legacyName }, "");
   async function download(kind: "pptx" | "pdf") {
     setBusy(kind); setError(null);
     try {
@@ -320,6 +324,7 @@ function GraficaInner({ info, options, remote, reload }: { info: OptionInfo; opt
         <button className="btn-primary" onClick={() => void download("pptx")} disabled={!!busy}>{busy === "pptx" ? <span className="inline-flex items-center gap-2"><Spinner />Generando…</span> : "Descargar PowerPoint (.pptx)"}</button>
         <button className="btn-secondary" onClick={() => void download("pdf")} disabled={!!busy}>{busy === "pdf" ? <span className="inline-flex items-center gap-2"><Spinner />Generando…</span> : "Descargar PDF"}</button>
         <span className="text-xs text-slate-500">{baseName}.pptx</span>
+        <NameTemplateButton kind="grafica" ext=".pptx" />
       </div>
       <DesignBar doc={doc} groups={groups} sharedGroups={sharedGroups} remote={remote} factory={tpl.doc} optId={info.id} isSuper={me?.role === "superadmin"} hist={hist} reload={reload}
         onGroups={(g) => setData((p) => ({ ...p, groups: g }))} />

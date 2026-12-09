@@ -46,6 +46,7 @@ import type { FotoTipo } from "../store/photoReportStore";
 import { addExtra, resolveOpcion, syncCarpeta, useOpciones } from "../store/photoReportStore";
 import { useWorkspace } from "../store/workspaces";
 import WorkspaceBar from "../components/WorkspaceBar";
+import NameTemplateButton from "../components/NameTemplateButton";
 import ClientPicker from "../components/ClientPicker";
 import { syncClient, toISODate, useSotSync } from "../store/clients";
 import OpcionesManager from "../components/OpcionesManager";
@@ -460,6 +461,10 @@ function RunTab({
     titulo: s.titulo, proy: s.proy, cliente: s.cliente, sot: s.sot, fecha: s.fecha, cid: s.cid, contrata: s.contrata,
     logoIzq: s.logoIzq, logoDer: s.logoDer, rows: s.rows, extras: s.extras, sections: s.sections, version: s.version,
   }), [s.titulo, s.proy, s.cliente, s.sot, s.fecha, s.cid, s.contrata, s.logoIzq, s.logoDer, s.rows, s.extras, s.sections, s.version]);
+  // La contrata del usuario va por defecto (si el campo está vacío)
+  const { me: meUser } = useAuth();
+  const miContrata = meUser?.tenant?.name ?? "";
+  useEffect(() => { if (miContrata && !s.contrata) setField(tipo, "contrata", miContrata); }, [miContrata, s.contrata, tipo]); // eslint-disable-line react-hooks/exhaustive-deps
   const ws = useWorkspace({
     key: `foto:${tipo}`, label: `Fotos · ${nombre}`, sot: s.sot, nombre: s.cliente, fecha: toISODate(s.fecha),
     state: wsState,
@@ -616,8 +621,9 @@ function RunTab({
         <p className="sm:col-span-2 text-xs text-slate-500">
           El PDF se guardará como:{" "}
           <span className="break-all font-mono text-slate-700">
-            {previewFilename(s.sot, s.cid, s.version)}
-          </span>
+            {previewFilename(s.sot, s.cid, s.version, { cliente: s.cliente, contrata: s.contrata, proy: s.proy })}
+          </span>{" "}
+          <NameTemplateButton kind="recorrido" />
         </p>
 
         <div className="sm:col-span-2">

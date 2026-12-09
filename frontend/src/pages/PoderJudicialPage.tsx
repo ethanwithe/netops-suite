@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import NameTemplateButton from "../components/NameTemplateButton";
 import { useNavigate } from "react-router-dom";
 import { api, apiErrorMessage } from "../api/client";
 import ImageAnnotator from "../components/ImageAnnotator";
@@ -282,6 +283,7 @@ export default function PoderJudicialPage() {
       <button className="btn-primary" disabled={generating} aria-busy={generating} onClick={generate}>
         {generating ? <><Spinner /> Generando PDF...</> : "Generar PDF"}
       </button>
+      <NameTemplateButton kind="pj" className="ml-2" />
 
       {error && <div role="alert" className="card border-red-200 bg-red-50 text-sm text-red-700">{error}</div>}
       {result && (

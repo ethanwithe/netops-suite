@@ -10,7 +10,7 @@ Prueba: backend/tests/test_gen_local.py y .github/workflows/gen-parity.yml (idé
 import os
 from typing import Callable, Optional
 
-from app.services.naming import build_checklist_filename, build_recorrido_filename, build_report_filename
+from app.services.naming import render_name
 
 Resolve = Callable[[Optional[str]], Optional[str]]
 
@@ -73,7 +73,7 @@ def photo_report(req: dict, w: Work, now=None) -> dict:
         "logo_izq": w.logo(req.get("logo_izq_id"), req.get("logo_izq_path"), "izquierdo", warnings),
         "logo_der": w.logo(req.get("logo_der_id"), req.get("logo_der_path"), "derecho", warnings),
     }
-    name = build_recorrido_filename(req.get("sot"), req.get("cid"), req.get("version") or "01", now=now)
+    name = render_name(req.get("name_tpl"), "recorrido", {**req, "version": req.get("version") or "01"}, ".pdf", now)
     box = {}
 
     def build(path):
@@ -96,7 +96,7 @@ def pj_report(req: dict, w: Work, now=None) -> dict:
     data["logo"] = w.logo(req.get("logo_id"), req.get("logo_path"), "de portada", warnings)
     data["foto_ubicacion"] = w.upload(req.get("foto_ubicacion"))
     data["sections"] = [{**sec, "cells": [{**c, "images": [w.upload(p) for p in c.get("images") or []]} for c in sec.get("cells") or []]} for sec in req.get("sections") or []]
-    name = build_report_filename(req.get("sot") or req.get("sede"), req.get("sede"), prefix="ID", now=now)
+    name = render_name(req.get("name_tpl"), "pj", {**req, "sot": req.get("sot") or req.get("sede"), "cliente": req.get("sede")}, ".pdf", now)
     box = {}
 
     def build(path):
@@ -134,7 +134,7 @@ def _checklist_inputs(req: dict, w: Work):
 def checklist_pdf(req: dict, w: Work, now=None) -> dict:
     from app.services.pdf_checklist import build_checklist_pdf
     meta, sections, warnings = _checklist_inputs(req, w)
-    name = build_checklist_filename(req.get("sot"), req.get("cliente"), now=now)
+    name = render_name(req.get("name_tpl"), "checklist", req, ".pdf", now)
     res = _publish(w, name, lambda path: build_checklist_pdf(meta, sections, path))
     return {"filename": name, "path": w.output(name), "pages": res[1] if isinstance(res, tuple) and len(res) > 1 else None, "warnings": warnings}
 
@@ -142,7 +142,7 @@ def checklist_pdf(req: dict, w: Work, now=None) -> dict:
 def checklist_docx(req: dict, w: Work, now=None) -> dict:
     from app.services.docx_checklist import build_checklist_docx
     meta, sections, warnings = _checklist_inputs(req, w)
-    name = build_checklist_filename(req.get("sot"), req.get("cliente"), now=now)[:-4] + ".docx"
+    name = render_name(req.get("name_tpl"), "checklist", req, ".docx", now)
     _publish(w, name, lambda path: build_checklist_docx(meta, sections, path))
     return {"filename": name, "path": w.output(name), "pages": None, "warnings": warnings}
 

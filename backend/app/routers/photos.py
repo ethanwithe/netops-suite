@@ -15,7 +15,7 @@ from app import models, schemas
 from app.seed_data import CATEGORIAS, TIPO_CATEGORIAS
 from app.services import cache
 from app.services.logo_store import resolve_logo
-from app.services.naming import build_report_filename, build_recorrido_filename
+from app.routers.naming import name_for
 from app.services.pdf_photo_report import build_photo_report_pdf
 from app.services.pdf_poder_judicial import build_pj_report_pdf
 from app.services.report_project import embed_project, load_project
@@ -329,7 +329,7 @@ def generate_photo_report_pdf(
 
     meta["brand"] = tenancy.brand_for(db, user)
     # Nombre según los datos: RF_SOT-<sot>_<cliente>.pdf
-    out_name = build_recorrido_filename(payload.sot, payload.cid, payload.version)
+    out_name = name_for(db, user, "recorrido", payload.model_dump(), ".pdf", payload.name_tpl)
     out_path = OUTPUTS_DIR / out_name
 
     # Se genera en un temporal y se renombra al final: nunca se sirve un
@@ -361,6 +361,7 @@ def generate_photo_report_pdf(
 def generate_pj_report_pdf(
     payload: schemas.PJReportRequest,
     db: Session = Depends(get_db),
+    user: models.User = Depends(current_user),
 ):
     warnings: list[str] = []
     data = payload.model_dump()
@@ -370,7 +371,7 @@ def generate_pj_report_pdf(
         for cell in sec["cells"]:
             cell["images"] = [_resolve_upload_path(p) for p in cell["images"]]
 
-    out_name = build_report_filename(payload.sot or payload.sede, payload.sede, prefix="ID")
+    out_name = name_for(db, user, "pj", {**payload.model_dump(), "sot": payload.sot or payload.sede, "cliente": payload.sede}, ".pdf", payload.name_tpl)
     out_path = OUTPUTS_DIR / out_name
     tmp_path = OUTPUTS_DIR / f".{uuid.uuid4().hex}.tmp"
     try:

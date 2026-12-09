@@ -92,6 +92,7 @@ class ChecklistPdfItem(BaseModel):
 
 
 class ChecklistPdfRequest(BaseModel):
+    name_tpl: Optional[str] = None
     titulo: str = "CheckList de Claro"
     servicio_label: str = ""
     sot: str = ""
@@ -166,6 +167,7 @@ class PhotoReportItem(BaseModel):
 
 
 class PhotoReportRequest(BaseModel):
+    name_tpl: Optional[str] = None
     # gpon_ont / gpon_modulo: todas las fotos van en el lado CLIENTE.
     tipo: str = "fibra"
     titulo: str = "REPORTE FOTOGRAFICO"
@@ -236,6 +238,7 @@ class PJChange(BaseModel):
 
 
 class PJReportRequest(BaseModel):
+    name_tpl: Optional[str] = None
     portada_lineas: List[str] = []
     subtitulo_lineas: List[str] = []
     version: str = "1.0"
@@ -288,6 +291,7 @@ class ChecklistReportSection(BaseModel):
 
 
 class ChecklistReportRequest(BaseModel):
+    name_tpl: Optional[str] = None
     titulo: str = "CheckList de Claro"
     servicio_label: str = ""
     sot: str = ""

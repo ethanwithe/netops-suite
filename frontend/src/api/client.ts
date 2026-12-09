@@ -31,6 +31,18 @@ api.interceptors.request.use(async (cfg) => {
   return cfg;
 });
 
+// El nombre de archivo vigente (propio o el que fijó el administrador) viaja con la petición: así también vale sin conexión.
+const NAME_KIND: [RegExp, "recorrido" | "pj" | "checklist"][] = [[/^\/photos\/pdf$/, "recorrido"], [/^\/photos\/pdf-pj$/, "pj"], [/^\/checklist\/report-(pdf|docx)$/, "checklist"]];
+api.interceptors.request.use(async (cfg) => {
+  if ((cfg.method || "get").toLowerCase() === "post" && cfg.data && typeof cfg.data === "object" && !(cfg.data instanceof FormData)) {
+    const hit = NAME_KIND.find(([re]) => re.test(cfg.url || ""));
+    if (hit && !(cfg.data as Record<string, unknown>).name_tpl) {
+      try { cfg.data = { ...cfg.data, name_tpl: (await import("../store/naming")).getTpl(hit[1]) }; } catch { /* se usa el de fábrica */ }
+    }
+  }
+  return cfg;
+});
+
 installOfflineCache(api);
 installLocalGen(api);
 

@@ -13,7 +13,7 @@ from app.services import filestore
 from app import models, schemas
 from app.services import cache, tenancy
 from app.services.logo_store import resolve_logo
-from app.services.naming import build_checklist_filename
+from app.routers.naming import name_for
 from app.services.pdf_checklist import build_checklist_pdf
 
 router = APIRouter(prefix="/api/checklist", tags=["checklist"])
@@ -322,7 +322,7 @@ def generate_checklist_report_pdf(
 ):
     meta, sections, warnings = _prepare_report(payload, db)
     meta["brand"] = tenancy.brand_for(db, user)
-    out_name = build_checklist_filename(payload.sot, payload.cliente)
+    out_name = name_for(db, user, "checklist", payload.model_dump(), ".pdf", payload.name_tpl)
     return _publish(out_name, lambda path: build_checklist_pdf(meta, sections, path), warnings)
 
 
@@ -334,7 +334,7 @@ def generate_checklist_report_docx(
     from app.services.docx_checklist import build_checklist_docx
     meta, sections, warnings = _prepare_report(payload, db)
     meta["brand"] = tenancy.brand_for(db, user)
-    out_name = build_checklist_filename(payload.sot, payload.cliente)[:-4] + ".docx"
+    out_name = name_for(db, user, "checklist", payload.model_dump(), ".docx", payload.name_tpl)
     try:
         return _publish(out_name, lambda path: build_checklist_docx(meta, sections, path), warnings)
     except HTTPException:
