@@ -36,11 +36,19 @@ fn open_window(handle: &tauri::AppHandle, port: Option<u16>) {
         Some(p) => WebviewUrl::External(format!("http://127.0.0.1:{p}/").parse().unwrap()),
         None => WebviewUrl::App("index.html".into()),
     };
+    // Tamaño normal (no pantalla completa), pero que siempre quepa sobre la barra de tareas: se deja un margen
+    // (barra de tareas + barra de título) según la pantalla y su escala, para que la parte inferior no quede tapada.
+    let (mut w, mut h) = (1360.0_f64, 860.0_f64);
+    if let Ok(Some(m)) = handle.primary_monitor() {
+        let sc = m.scale_factor().max(0.5);
+        let (mw, mh) = (m.size().width as f64 / sc, m.size().height as f64 / sc);
+        w = w.min((mw - 40.0).max(900.0));
+        h = h.min((mh - 130.0).max(600.0));
+    }
     let r = WebviewWindowBuilder::new(handle, "main", url)
         .title("NetOps Suite")
-        .inner_size(1360.0, 860.0)
-        .min_inner_size(900.0, 600.0)
-        .maximized(true)   // abre ocupando el área de trabajo: nunca se desborda por abajo en pantallas pequeñas o con zoom de Windows
+        .inner_size(w, h)
+        .min_inner_size(900.0, 560.0)
         .center()
         .build();
     match r {
