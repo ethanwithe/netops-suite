@@ -107,12 +107,15 @@ export default function WindowEditor({ initial, onSave, onCancel, onDelete }: Pr
         <h3 className="text-lg font-semibold text-slate-800">
           {initial ? "Configurar ventana" : "Nueva ventana de reporte"}
         </h3>
+        {!initial && <p className="text-xs text-slate-500">Elige de cuál copiar: se copia tal cual (ítems, opciones, formato, campos y logos). Después la puedes ajustar dentro de la ventana.</p>}
+        {field("Nombre de la ventana", nombre, setNombre)}
+
+        {initial && (
+          <>
         <p className="text-xs text-slate-500">
           Lo que escribas en los campos se pondrá solo cada vez que empieces un reporte en esta ventana; después
           puedes cambiarlo. Los ítems y las opciones del título también se editan dentro de la ventana.
         </p>
-
-        {field("Nombre de la ventana", nombre, setNombre)}
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           {field("PROY (por defecto)", proy, setProy)}
@@ -125,9 +128,12 @@ export default function WindowEditor({ initial, onSave, onCancel, onDelete }: Pr
         <LogoPicker posicion="izq" label="Logo izquierda (por defecto)" value={logoIzq} onChange={setLogoIzq} />
         <LogoPicker posicion="der" label="Logo derecha (por defecto)" value={logoDer} onChange={setLogoDer} />
 
+          </>
+        )}
+
         {!initial && (
           <label className="block text-sm">
-            <span className="mb-1 block text-xs font-medium text-slate-500">Ítems iniciales</span>
+            <span className="mb-1 block text-xs font-medium text-slate-500">Empezar copiando de</span>
             <select className="input w-full" value={base} onChange={(e) => pickBase(e.target.value)}>
               {BASES.slice(0, 4).map((b) => (
                 <option key={b.value} value={b.value}>

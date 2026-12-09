@@ -81,8 +81,12 @@ def create_window(payload: schemas.PhotoWindowIn, db: Session = Depends(get_db),
     if not nombre:
         raise HTTPException(400, "Escribe un nombre para la ventana.")
     last = db.query(func.max(models.PhotoWindow.orden)).scalar()
+    cfg = _clean_config(payload.config)
+    src_win = db.get(models.PhotoWindow, payload.copiar_de) if payload.copiar_de else None
+    if src_win and not any(cfg.get(k) for k in ("proy", "cliente", "sot", "cid", "contrata")) and not any((cfg.get(k) or {}).get("id") for k in ("logoIzq", "logoDer")):
+        cfg = _clean_config(src_win.config or {})          # copiar «tal cual»: también sus valores por defecto y logos
     win = models.PhotoWindow(
-        nombre=nombre[:80], config=_clean_config(payload.config), orden=(last or 0) + 10
+        nombre=nombre[:80], config=cfg, orden=(last or 0) + 10
     )
     db.add(win)
     db.flush()
