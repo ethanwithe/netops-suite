@@ -62,6 +62,28 @@ const TITLES: Record<string, string> = {
   ...Object.fromEntries(FOTO_SUB.map((o) => [o.to, o.label])),
 };
 
+/** Fuera de Layout a propósito: si se definiera dentro, cada cambio de estado la recrearía y los desplegables se
+ *  volverían a dibujar de cero, moviendo el scroll del menú hacia atrás. */
+const Chev = ({ openState }: { openState: boolean }) => (
+  <svg width="14" height="14" viewBox="0 0 20 20" className={`shrink-0 transition-transform duration-200 ${openState ? "rotate-90" : ""}`} aria-hidden="true">
+    <path d="M7 4l6 6-6 6" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+  </svg>
+);
+const group = (inside: boolean) => `side-item ${inside ? "active" : ""}`;
+
+const Group = ({ inside, shown, onToggle, title, desc, children }: { inside: boolean; shown: boolean; onToggle: () => void; title: string; desc: string; children: React.ReactNode }) => (
+  <div>
+    <button type="button" aria-expanded={shown} onClick={onToggle} className={group(inside)}>
+      <span className="flex-1">
+        <span className="block">{title}</span>
+        <span className="block text-[11px] font-normal opacity-60">{desc}</span>
+      </span>
+      <Chev openState={shown} />
+    </button>
+    {shown && <div className="side-sub animate-rise">{children}</div>}
+  </div>
+);
+
 export default function Layout() {
   const { me } = useAuth();
   const { L } = useUiLabels();
@@ -177,25 +199,6 @@ export default function Layout() {
   ];
   const link = (isActive: boolean) => `side-item ${isActive ? "active" : ""}`;
   const sub = (isActive: boolean) => `side-item ${isActive ? "active" : ""}`;
-  const Chev = ({ openState }: { openState: boolean }) => (
-    <svg width="14" height="14" viewBox="0 0 20 20" className={`shrink-0 transition-transform duration-200 ${openState ? "rotate-90" : ""}`} aria-hidden="true">
-      <path d="M7 4l6 6-6 6" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-  const group = (inside: boolean) => `side-item ${inside ? "active" : ""}`;
-
-  const Group = ({ inside, shown, onToggle, title, desc, children }: { inside: boolean; shown: boolean; onToggle: () => void; title: string; desc: string; children: React.ReactNode }) => (
-    <div>
-      <button type="button" aria-expanded={shown} onClick={onToggle} className={group(inside)}>
-        <span className="flex-1">
-          <span className="block">{title}</span>
-          <span className="block text-[11px] font-normal opacity-60">{desc}</span>
-        </span>
-        <Chev openState={shown} />
-      </button>
-      {shown && <div className="side-sub animate-rise">{children}</div>}
-    </div>
-  );
   const subLink = (o: { to: string; label: string }, end = false) => (
     <NavLink key={o.to} to={o.to} end={end} className={({ isActive }) => sub(isActive)}>{o.label}</NavLink>
   );
