@@ -380,8 +380,8 @@ def test_zip_evidencia_sin_la_palabra_editada():
         {"nombre": "ONT (editada)", "path": b, "original_path": a, "lado_label": "Cliente"}]}, lambda p: p)
     names = [e[0] for e in entries]
     assert not any("editada" in n.lower() or "sin editar" in n.lower() for n in names)
-    assert any(n.endswith("/01 ONT.jpg") for n in names) and any("/Originales/01 ONT.jpg" in n for n in names)
-    assert root == "ENTREGABLES FOTOGRÁFICOS SOT 1 X" and all("/FOTOS LADO CLIENTE/" in n for n in names)
+    assert any(n.endswith("/01_ONT.jpg") for n in names) and any("/Originales/01_ONT.jpg" in n for n in names)
+    assert root == "FOTOS_SOT_1_X" and all("/FOTOS_LADO_CLIENTE/" in n for n in names)
 
 
 def test_usuarios_creados_en_escritorio_suben_a_la_nube(client):
@@ -541,3 +541,61 @@ def test_checklist_cada_usuario_edita_el_suyo_y_solo_admin_publica(client):
     assert u.post(f"/api/checklist/templates/{tpl['id']}/publish", json={"nombre": mine["nombre"], "data": data}).status_code == 403
     assert u.delete(f"/api/checklist/templates/{tpl['id']}").status_code == 403
     assert u.post(f"/api/checklist/templates/{tpl['id']}/restore").status_code == 200
+
+
+def test_fotos_por_carpeta_papelera_y_seleccion(client):
+    """Archivos: las fotos van en «Fotos» > FOTOS_LADO_… (sin ZIP aparte), con nombres cortos; se pueden mandar a la papelera, restaurar y bajar elegidas."""
+    import io
+    import zipfile
+    from PIL import Image
+    sot = "88" + uuid.uuid4().hex[:5]
+    buf = io.BytesIO(); Image.new("RGB", (60, 40), (200, 10, 10)).save(buf, "JPEG")
+    names = []
+    for i in range(2):
+        up = client.post("/api/files/upload", files={"file": (f"foto{i}.jpg", buf.getvalue(), "image/jpeg")})
+        assert up.status_code == 200, up.text
+        names.append(up.json()["path"])
+    state = {"extras": [
+        {"id": "e1", "nombre": "serie router", "path": names[0], "url": "", "lado": "cliente"},
+        {"id": "e2", "nombre": "serie router (original)", "path": names[1], "url": "", "lado": "cliente"},
+    ]}
+    r = client.put("/api/clients/workspace", json={"sot": sot, "key": "foto:fibra", "label": "Fotos · Fibra", "state": state, "nombre": "Cliente Fotos"})
+    assert r.status_code == 200, r.text
+    cid = next(c["id"] for c in client.get("/api/clients").json() if c.get("sot") == sot)
+    path = None
+    for _ in range(1):
+        y = str(dt.date.today().year)
+        users = client.get("/api/drive/list", params={"path": f"y:{y}"}).json()
+        found = None
+        for uf in users["folders"]:
+            for mf in client.get("/api/drive/list", params={"path": uf["path"]}).json()["folders"]:
+                for cf in client.get("/api/drive/list", params={"path": mf["path"]}).json()["folders"]:
+                    if cf["key"] == cid:
+                        found = cf["path"]
+        assert found
+        path = found
+    top = client.get("/api/drive/list", params={"path": path}).json()
+    assert [f["name"] for f in top["folders"]] == ["Fotos"]
+    fotos = client.get("/api/drive/list", params={"path": path + "/g:fotos"}).json()
+    assert [f["name"] for f in fotos["folders"]] == ["FOTOS_LADO_CLIENTE"]
+    lado = client.get("/api/drive/list", params={"path": fotos["folders"][0]["path"]}).json()
+    assert [f["label"] for f in lado["files"]] == ["serie_router.jpg"]               # nombre corto, unido con guion bajo
+    assert [f["name"] for f in lado["folders"]] == ["Originales"]
+    orig = client.get("/api/drive/list", params={"path": lado["folders"][0]["path"]}).json()
+    assert [f["label"] for f in orig["files"]] == ["serie_router.jpg"]
+    assert [c["name"] for c in orig["crumbs"][-3:]] == ["Fotos", "FOTOS_LADO_CLIENTE", "Originales"]
+    # a la papelera, restaurar, y bajar elegidas
+    assert client.post("/api/drive/files/trash", json={"client_id": cid, "names": [names[0]]}).json()["count"] == 1
+    lado2 = client.get("/api/drive/list", params={"path": fotos["folders"][0]["path"]}).json()
+    assert lado2["files"] == []
+    top2 = client.get("/api/drive/list", params={"path": path}).json()
+    tr = next(f for f in top2["folders"] if f["name"] == "Papelera")
+    papelera = client.get("/api/drive/list", params={"path": tr["path"]}).json()
+    assert [f["name"] for f in papelera["files"]] == [names[0]]
+    z = client.get("/api/drive/files/zip", params={"client_id": cid, "names": names[0]})
+    assert z.status_code == 200 and zipfile.ZipFile(io.BytesIO(z.content)).namelist() == ["serie_router.jpg"]
+    assert client.post("/api/drive/files/restore", json={"client_id": cid, "names": [names[0]]}).json()["count"] == 1
+    assert client.get("/api/drive/list", params={"path": fotos["folders"][0]["path"]}).json()["files"][0]["label"] == "serie_router.jpg"
+    assert client.post("/api/drive/files/trash", json={"client_id": cid, "names": [names[0]]}).json()["count"] == 1
+    assert client.post("/api/drive/files/purge", json={"client_id": cid, "names": [names[0]]}).json()["count"] == 1
+    assert client.get("/api/drive/list", params={"path": path}).json()["folders"][0]["name"] == "Fotos"

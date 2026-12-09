@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { api, apiErrorMessage } from "../api/client";
 import ScanCamera from "../components/ScanCamera";
 import ScanEditor from "../components/ScanEditor";
@@ -25,7 +25,17 @@ export default function ScanPage() {
   const [tipo, setTipo] = useState("");
   const [sot, setSot] = useState(""); const [cliente, setCliente] = useState(""); const [cid, setCid] = useState(""); const [proyecto, setProyecto] = useState("");
   const [pages, setPages] = useState<ScanPageItem[]>([]);
-  const [stage, setStage] = useState<Stage>("cam");
+  const loc = useLocation();
+  const [stage, setStageRaw] = useState<Stage>("cam");
+  const stageRef = useRef<Stage>("cam");
+  // Cada paso (cámara → hojas → guardar) es un paso del historial: «Atrás» vuelve un paso, no sale del escáner.
+  const go = (next: Stage) => {
+    const rank = { cam: 0, review: 1, send: 2 } as const;
+    const cur = rank[stageRef.current], to = rank[next];
+    if (to > cur) for (let i = cur + 1; i <= to; i++) nav(loc.pathname + loc.search, { state: { scan: i } });
+    else if (to < cur) nav(-(cur - to));
+    stageRef.current = next; setStageRaw(next);
+  };
   const [idx, setIdx] = useState(0);
   const [replaceId, setReplaceId] = useState<number | null>(null);
   const [editing, setEditing] = useState<ScanPageItem | null>(null);
@@ -39,6 +49,12 @@ export default function ScanPage() {
   const seq = useRef(1);
   const mode = prefs && prefs.mode !== "original" ? prefs.mode : "color_doc";
   const pagesRef = useRef<ScanPageItem[]>([]); pagesRef.current = pages;
+  useEffect(() => {      // «Atrás» / «Adelante» del teléfono o del navegador
+    const r = (loc.state as { scan?: number } | null)?.scan ?? 0;
+    const want: Stage = (["cam", "review", "send"] as const)[r] ?? "cam";
+    if (want !== stageRef.current && (want === "cam" || pagesRef.current.length)) { stageRef.current = want; setStageRaw(want); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loc.key]);
   const queue = useRef<Promise<void>>(Promise.resolve());
 
   useEffect(() => { warmUp(); }, []);
@@ -90,7 +106,7 @@ export default function ScanPage() {
     if (replaceId != null) {
       const i = pagesRef.current.findIndex((x) => x.id === replaceId);
       addFiles([f], replaceId); setReplaceId(null);
-      setIdx(Math.max(0, i)); setStage("review");
+      setIdx(Math.max(0, i)); go("review");
     } else addFiles([f]);
   };
   const onPick = (files: File[]) => {
@@ -98,7 +114,7 @@ export default function ScanPage() {
       const i = pagesRef.current.findIndex((x) => x.id === replaceId);
       addFiles(files.slice(0, 1), replaceId); setReplaceId(null);
       if (files.length > 1) addFiles(files.slice(1));
-      setIdx(Math.max(0, i)); setStage("review");
+      setIdx(Math.max(0, i)); go("review");
     } else addFiles(files);
   };
   const closeCamera = () => {
@@ -111,12 +127,12 @@ export default function ScanPage() {
   const dropPage = (id: number) => {
     const i = pages.findIndex((p) => p.id === id);
     remove(id);
-    if (pages.length <= 1) { setStage("cam"); setIdx(0); } else setIdx(Math.min(i, pages.length - 2));
+    if (pages.length <= 1) { go("cam"); setIdx(0); } else setIdx(Math.min(i, pages.length - 2));
   };
   const discard = () => {
     if (!window.confirm("¿Descartar todas las hojas escaneadas?")) return;
     pages.forEach((p) => { URL.revokeObjectURL(p.url); if (p.thumb) URL.revokeObjectURL(p.thumb); });
-    setPages([]); setIdx(0); setStage("cam");
+    setPages([]); setIdx(0); go("cam");
   };
 
   const savePrefs = async (over: Partial<Prefs>) => {
@@ -154,12 +170,12 @@ export default function ScanPage() {
   return (
     <>
       {stage !== "send" && (        // la cámara queda abierta al revisar: volver a ella es instantáneo
-        <ScanCamera active={stage === "cam"} pages={thumbs} replacing={replaceId} onCapture={onCapture} onPick={onPick} onClose={replaceId != null ? () => { setReplaceId(null); setStage("review"); } : closeCamera}
-          onOpen={(id) => { setIdx(Math.max(0, pages.findIndex((p) => p.id === id))); setStage("review"); }} onDone={() => { if (pages.length) { setIdx(pages.length - 1); setStage("review"); } }} />
+        <ScanCamera active={stage === "cam"} pages={thumbs} replacing={replaceId} onCapture={onCapture} onPick={onPick} onClose={replaceId != null ? () => { setReplaceId(null); go("review"); } : closeCamera}
+          onOpen={(id) => { setIdx(Math.max(0, pages.findIndex((p) => p.id === id))); go("review"); }} onDone={() => { if (pages.length) { setIdx(pages.length - 1); go("review"); } }} />
       )}
       {stage === "review" && pages.length > 0 && (
-        <ScanReview pages={pages} index={idx} onIndex={setIdx} onBack={() => setStage("cam")}
-          onReplace={(id) => { setReplaceId(id); setStage("cam"); }} onDelete={dropPage} onAdd={() => setStage("cam")} onNext={() => setStage("send")} onDiscard={discard}
+        <ScanReview pages={pages} index={idx} onIndex={setIdx} onBack={() => go("cam")}
+          onReplace={(id) => { setReplaceId(id); go("cam"); }} onDelete={dropPage} onAdd={() => go("cam")} onNext={() => go("send")} onDiscard={discard}
           onEdit={onEdit} onManual={(id) => setEditing(pages.find((p) => p.id === id) || null)} />
       )}
       {stage === "send" && !prefs && <div className="fixed inset-0 z-[80] flex items-center justify-center bg-neutral-950 text-sm text-white">{err || <span className="inline-flex items-center gap-2"><Spinner />Cargando…</span>}</div>}
@@ -167,7 +183,7 @@ export default function ScanPage() {
         <ScanSend
           s={{ tipo, types: prefs.types, tokens: prefs.tokens, defaultTpl: prefs.default_template, sot, cid, cliente, proyecto, autoName, fileName, touched, formato, carpeta, tpl, pages: pages.length, busy, err }}
           a={{
-            setTipo, back: () => setStage("review"), upload: () => void upload(), pick,
+            setTipo, back: () => go("review"), upload: () => void upload(), pick,
             addType: (t) => { void savePrefs({ types: [...prefs.types.filter((x) => x.toLowerCase() !== t.toLowerCase()), t] }).then((r) => { if (r) setTipo(t); }); },
             delType: (t) => { if (prefs.types.length > 1) void savePrefs({ types: prefs.types.filter((x) => x !== t) }).then((r) => { if (r && tipo === t) setTipo(r.types[0]); }); },
             setClient: (v) => { if (v.sot !== undefined) setSot(v.sot); if (v.cid !== undefined) setCid(v.cid); if (v.cliente !== undefined) setCliente(v.cliente); if (v.proyecto !== undefined) setProyecto(v.proyecto); },

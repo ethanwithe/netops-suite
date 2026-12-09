@@ -26,7 +26,7 @@ from app.services import filestore
 
 router = APIRouter(prefix="/api/drive", tags=["drive"])
 MAX_ZIP_FILES = 3000
-GROUPS = {"fotos": "Fotos", "escaneos": "Archivos escaneados"}
+GROUPS = {"fotos": "Fotos", "escaneos": "Archivos escaneados", "papelera": "Papelera"}
 
 
 def _tpl(db: Session, actor: models.User) -> str:
@@ -92,6 +92,13 @@ def _crumbs(db, actor, parts):
     if "g" in parts and "c" in parts:
         acc.append(f"g:{parts['g']}")
         label = GROUPS.get(parts["g"])
+        if parts["g"].startswith("fotos."):          # Fotos > FOTOS_LADO_… > Originales: una miga por nivel
+            acc.pop()
+            segs = parts["g"].split(".")
+            for i in range(1, len(segs) + 1):
+                key = ".".join(segs[:i])
+                out.append({"name": D.group_label(key), "path": "/".join(acc + [f"g:{key}"])})
+            return out
         if not label:
             cc = db.get(models.Client, parts["c"])
             label = next((r.get("carpeta") for r in (cc.reportes or []) if r.get("carpeta") and D.scan_group(r) == parts["g"]), parts["g"]) if cc else parts["g"]
@@ -118,18 +125,32 @@ def list_folder(path: str = "", q: str = "", versions: bool = False, actor: mode
         if not rows:
             raise HTTPException(404, "La carpeta no existe.")
         c = rows[0][0]
-        allf = D.client_files(db, c, versions)
         g = parts.get("g", "")
         base = path.strip("/")
+        if g == "papelera":
+            tr = D.client_files(db, c, versions, trashed=True)
+            return {"crumbs": crumbs, "folders": [], "files": tr, "level": "files", "client_id": c.id, "datos": [], "trash": True}
+        allf = D.client_files(db, c, versions)
         if g:
             files = [f for f in allf if f.get("group") == g]
-            folders = []
+            kids: Dict[str, int] = {}
+            if g == "fotos" or g.startswith("fotos."):       # subcarpetas: FOTOS_LADO_… y, dentro, Originales
+                depth = len(g.split("."))
+                for f in allf:
+                    fg = f.get("group") or ""
+                    if fg.startswith(g + ".") and len(fg.split(".")) > depth:
+                        k = ".".join(fg.split(".")[:depth + 1])
+                        kids[k] = kids.get(k, 0) + 1
+            folders = [{"name": D.group_label(k), "key": k, "path": f"{base.rsplit('/g:', 1)[0]}/g:{k}", "count": n, "unit": "archivo(s)", "last": "", "group": k}
+                       for k, n in sorted(kids.items())]
         else:
             files = [f for f in allf if not f.get("group")]
-            for key, label in GROUPS.items():
-                n = sum(1 for f in allf if f.get("group") == key)
-                if n:
-                    folders.append({"name": label, "key": key, "path": f"{base}/g:{key}", "count": n, "unit": "archivo(s)", "last": "", "group": key})
+            n_fotos = sum(1 for f in allf if (f.get("group") or "").startswith("fotos"))
+            if n_fotos:
+                folders.append({"name": "Fotos", "key": "fotos", "path": f"{base}/g:fotos", "count": n_fotos, "unit": "archivo(s)", "last": "", "group": "fotos"})
+            n_esc = sum(1 for f in allf if f.get("group") == "escaneos")
+            if n_esc:
+                folders.append({"name": "Archivos escaneados", "key": "escaneos", "path": f"{base}/g:escaneos", "count": n_esc, "unit": "archivo(s)", "last": "", "group": "escaneos"})
             custom: Dict[str, dict] = {}
             for f in allf:
                 k = f.get("group") or ""
@@ -137,6 +158,9 @@ def list_folder(path: str = "", q: str = "", versions: bool = False, actor: mode
                     e = custom.setdefault(k, {"name": f.get("folder") or k, "key": k, "path": f"{base}/g:{k}", "count": 0, "unit": "archivo(s)", "last": "", "group": k})
                     e["count"] += 1
             folders.extend(custom.values())
+            n_tr = len(D.client_files(db, c, trashed=True))
+            if n_tr:
+                folders.append({"name": "Papelera", "key": "papelera", "path": f"{base}/g:papelera", "count": n_tr, "unit": "archivo(s)", "last": "", "group": "papelera", "trash": True})
             # un solo archivo de datos: el formato (TXT, Word o Excel) se elige al descargarlo
             files.append({"name": "Datos del cliente", "label": "Datos del cliente", "kind": "datos", "at": "", "by": "",
                           "url": f"/api/drive/client/{c.id}/datos?fmt=txt", "source": "generated", "group": "", "client_id": c.id,
@@ -257,7 +281,8 @@ def zip_folder(path: str = "", actor: models.User = Depends(current_user), db: S
             base = "/".join(head)
             files = D.client_files(db, c, versions=True)
             if parts.get("g"):
-                files = [f for f in files if f.get("group") == parts["g"]]
+                gg = parts["g"]
+                files = [f for f in files if f.get("group") == gg or (gg.startswith("fotos") and (f.get("group") or "").startswith(gg + "."))]
             for f in files:
                 for item in [f] + [dict(o, source=f.get("source", "output")) for o in f.get("older", [])]:
                     if n >= MAX_ZIP_FILES:
@@ -265,8 +290,15 @@ def zip_folder(path: str = "", actor: models.User = Depends(current_user), db: S
                     data = _read(item)
                     if data is None:
                         continue
-                    sub = ("Fotos/" if f["kind"] == "foto" else (_safe(GROUPS.get(f.get("group") or "", f.get("folder") or "Archivos escaneados")) + "/" if f.get("group") and f["kind"] != "foto" else "")) + ("Anteriores/" if item is not f else "")
-                    arc = f"{base}/{sub}{_safe(item['name'])}"
+                    if f["kind"] == "foto":              # Fotos/FOTOS_LADO_…/Originales, igual que el ZIP de evidencia
+                        segs = (f.get("group") or "fotos").split(".")
+                        sub = "/".join(D.group_label(".".join(segs[:i])) for i in range(1, len(segs) + 1)) + "/"
+                    elif f.get("group"):
+                        sub = _safe(GROUPS.get(f.get("group") or "", f.get("folder") or "Archivos escaneados")) + "/"
+                    else:
+                        sub = ""
+                    sub += "Anteriores/" if item is not f else ""
+                    arc = f"{base}/{sub}{_safe(f['label'] if f['kind'] == 'foto' and item is f else item['name'])}"
                     k = 1
                     while arc in used:
                         k += 1
@@ -328,6 +360,128 @@ def delete_file(p: FileRef, actor: models.User = Depends(current_user), db: Sess
     log_activity(db, actor, "archivo_borrado", f"SOT {c.sot or '-'} · {p.name}", c.id)
     db.commit()
     return {"ok": True, "removed": len(gone)}
+
+
+class FilesIn(BaseModel):
+    client_id: str
+    names: List[str] = Field(min_length=1, max_length=500)
+
+
+def _photo_rows(db: Session, c: models.Client):
+    return db.query(models.UserWorkspace).filter(models.UserWorkspace.client_id == c.id, models.UserWorkspace.key.like("foto:%")).all()
+
+
+def _set_photos(db: Session, actor: models.User, c: models.Client, names: set, mode: str) -> int:
+    """mode: trash | restore | purge. Las fotos viven en las ventanas de fotos del cliente (extras); quedan copia anterior y papelera de la ventana."""
+    from app.routers.clients import _snapshot
+    done = 0
+    for w in _photo_rows(db, c):
+        st = w.state if isinstance(w.state, dict) else {}
+        extras = st.get("extras")
+        if not isinstance(extras, list):
+            continue
+        hit = [e for e in extras if isinstance(e, dict) and e.get("path") and os.path.basename(str(e["path"])) in names]
+        if not hit:
+            continue
+        _snapshot(db, c.id, w, actor, force=True)
+        new = []
+        for e in extras:
+            if e in hit:
+                if mode == "purge":
+                    continue
+                e = {**e, "trashed": True} if mode == "trash" else {k: v for k, v in e.items() if k != "trashed"}
+            new.append(e)
+        w.state = {**st, "extras": new}
+        w.updated_at, w.updated_by, w.version = dt.datetime.utcnow(), actor.id, (w.version or 1) + 1
+        done += len(hit)
+    return done
+
+
+@router.post("/files/trash")
+def files_trash(p: FilesIn, actor: models.User = Depends(current_user), db: Session = Depends(get_db)):
+    """Manda archivos (reportes, escaneos y fotos) a la papelera de la carpeta; se pueden restaurar."""
+    c = _client_visible(db, actor, p.client_id)
+    names, now, n = set(p.names), dt.datetime.utcnow().isoformat(timespec="seconds"), 0
+    reps = [dict(r) for r in (c.reportes or [])]
+    for r in reps:
+        if r.get("filename") in names and not r.get("trashed_at"):
+            r["trashed_at"] = now
+            n += 1
+    c.reportes = reps
+    n += _set_photos(db, actor, c, names, "trash")
+    from app.auth import log_activity
+    log_activity(db, actor, "archivos_a_papelera", f"SOT {c.sot or '-'} · {n} archivo(s)", c.id)
+    db.commit()
+    return {"ok": True, "count": n}
+
+
+@router.post("/files/restore")
+def files_restore(p: FilesIn, actor: models.User = Depends(current_user), db: Session = Depends(get_db)):
+    c = _client_visible(db, actor, p.client_id)
+    names, n = set(p.names), 0
+    reps = [dict(r) for r in (c.reportes or [])]
+    for r in reps:
+        if r.get("filename") in names and r.get("trashed_at"):
+            r.pop("trashed_at", None)
+            n += 1
+    c.reportes = reps
+    n += _set_photos(db, actor, c, names, "restore")
+    db.commit()
+    return {"ok": True, "count": n}
+
+
+@router.post("/files/purge")
+def files_purge(p: FilesIn, actor: models.User = Depends(current_user), db: Session = Depends(get_db)):
+    """Borra para siempre lo que está en la papelera de la carpeta."""
+    c = _client_visible(db, actor, p.client_id)
+    names, n = set(p.names), 0
+    from app.services import retention
+    reps = list(c.reportes or [])
+    gone = {r["filename"] for r in reps if r.get("filename") in names and r.get("trashed_at")}
+    for r in reps:                                     # y sus versiones anteriores
+        if r.get("tipo") == "anterior" and any(re.sub(r"_anterior_\d{8}-\d{4}", "", r.get("filename", "")).startswith(re.sub(r"\.[A-Za-z0-9]{1,5}$", "", g)) for g in gone):
+            gone.add(r["filename"])
+    c.reportes = [r for r in reps if r.get("filename") not in gone]
+    for g in gone:
+        if not _referenced_elsewhere(db, g, c.id):
+            retention._drop_file(db, g)
+    n += len(gone)
+    trashed_names = {f["name"] for f in D.client_files(db, c, trashed=True) if f["kind"] == "foto"} & names
+    n += _set_photos(db, actor, c, trashed_names, "purge")
+    from app.auth import log_activity
+    log_activity(db, actor, "archivos_borrados", f"SOT {c.sot or '-'} · {n} archivo(s)", c.id)
+    db.commit()
+    return {"ok": True, "count": n}
+
+
+@router.get("/files/zip")
+def files_zip(client_id: str, names: str, actor: models.User = Depends(current_user), db: Session = Depends(get_db)):
+    """Descarga solo los archivos elegidos (nombres separados por |) en un ZIP, con nombres cortos."""
+    c = _client_visible(db, actor, client_id)
+    want = {n for n in names.split("|") if n}
+    tmp = tempfile.NamedTemporaryFile(prefix="drive-", suffix=".zip", delete=False)
+    n, used = 0, set()
+    with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as z:
+        for f in D.client_files(db, c) + D.client_files(db, c, trashed=True):
+            if f["name"] not in want:
+                continue
+            data = _read(f)
+            if data is None:
+                continue
+            arc = _safe(f["label"] if f["kind"] == "foto" else f["name"])
+            k = 1
+            while arc in used:
+                k += 1
+                stem, dot, ext = arc.rpartition(".")
+                arc = f"{stem}_{k}.{ext}" if dot else f"{arc}_{k}"
+            used.add(arc)
+            z.writestr(arc, data)
+            n += 1
+    if not n:
+        os.unlink(tmp.name)
+        raise HTTPException(404, "No hay archivos para descargar.")
+    return FileResponse(tmp.name, media_type="application/zip", filename=_safe(f"SOT_{c.sot or 'x'}_seleccion") + ".zip",
+                        headers={"Cache-Control": "no-store"}, background=BackgroundTask(os.unlink, tmp.name))
 
 
 @router.post("/file/move")

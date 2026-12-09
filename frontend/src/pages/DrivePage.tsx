@@ -7,11 +7,12 @@ import { can, useAuth } from "../store/auth";
 import { listClients } from "../store/clients";
 import type { ClientRecord } from "../store/clients";
 import { saveFile } from "../utils/saveFile";
+import { useBackClose } from "../utils/useBackClose";
 
 interface Crumb { name: string; path: string }
 interface Folder { name: string; key: string; path: string; count: number; unit: string; last: string; group?: string }
-interface DFile { name: string; label: string; kind: string; url: string; at: string; by: string; source: string; client_id?: string; group?: string; older?: { name: string; label: string; url: string; at: string }[]; older_count?: number }
-interface Listing { crumbs: Crumb[]; folders: Folder[]; files: DFile[]; level: string; client_id?: string; datos?: { k: string; v: string }[]; total_clients?: number }
+interface DFile { trashed?: boolean; name: string; label: string; kind: string; url: string; at: string; by: string; source: string; client_id?: string; group?: string; older?: { name: string; label: string; url: string; at: string }[]; older_count?: number }
+interface Listing { trash?: boolean; crumbs: Crumb[]; folders: Folder[]; files: DFile[]; level: string; client_id?: string; datos?: { k: string; v: string }[]; total_clients?: number }
 
 const KIND: Record<string, string> = { escaneo: "Escaneo", foto: "Foto", datos: "Datos", carpeta: "ZIP", grafica: "Gráfica", checklist: "CheckList", fotografico: "Reporte fotográfico" };
 const ext = (n: string) => (n.split(".").pop() || "").toLowerCase();
@@ -33,9 +34,10 @@ const lsGet = (k: string, d: string) => { try { return localStorage.getItem(k) |
 
 /** Archivos: carpetas por año > mes > cliente (admin: año > usuario > mes > cliente). Lista o iconos, vista previa, mover y borrar. */
 export default function DrivePage() {
-  const [sp] = useSearchParams();
+  const [sp, setSp] = useSearchParams();
   const { me } = useAuth();
-  const [path, setPath] = useState(sp.get("path") || "");      // al subir un escaneo se llega directo a su carpeta
+  const path = sp.get("path") || "";                         // la carpeta vive en la dirección: «Atrás» sube carpeta por carpeta
+  const setPath = (p: string) => setSp(p ? { path: p } : {});
   const [q, setQ] = useState(""); const [qs, setQs] = useState("");
   const [versions, setVersions] = useState(false);
   const [data, setData] = useState<Listing | null>(null);
@@ -44,6 +46,10 @@ export default function DrivePage() {
   const [view, setViewS] = useState<"list" | "icons">(lsGet("netops.drive.view", window.innerWidth < 640 ? "icons" : "list") as "list" | "icons");
   const [size, setSizeS] = useState(lsGet("netops.drive.size", "m"));
   const [open, setOpen] = useState<DFile | null>(null);
+  useBackClose(!!open, () => setOpen(null));
+  const [selMode, setSelMode] = useState(false);
+  const [sel, setSel] = useState<Set<string>>(new Set());
+  useEffect(() => { setSel(new Set()); setSelMode(false); }, [path]);
   const [menu, setMenu] = useState<string | null>(null);
   const [moveFile, setMoveFile] = useState<DFile | null>(null);
   const [moveFolder, setMoveFolder] = useState<Folder | null>(null);
@@ -69,16 +75,29 @@ export default function DrivePage() {
     else void download(f.url, dname(f), f.url);
   };
   const zipUrl = (p: string) => `/api/drive/zip?path=${encodeURIComponent(p)}`;
-  const dname = (f: DFile) => (f.kind === "datos" ? `Datos del cliente.${f.url.match(/fmt=(\w+)/)?.[1] || "txt"}` : f.name);
+  const dname = (f: DFile) => (f.kind === "datos" ? `Datos del cliente.${f.url.match(/fmt=(\w+)/)?.[1] || "txt"}` : f.kind === "foto" ? f.label : f.name);
+  const shown = (f: DFile) => (f.kind === "datos" || f.kind === "foto" ? f.label : f.name);
   const clientOf = (f: DFile) => f.client_id || data?.client_id || "";
   const run = async (fn: () => Promise<unknown>, ok: string) => {
     try { await fn(); setNote(ok); setErr(""); await load(); } catch (e) { setErr(apiErrorMessage(e, "No se pudo completar.")); }
   };
   const delFile = (f: DFile) => {
-    if (f.kind === "foto") { setErr("Las fotos se quitan desde el reporte fotográfico del cliente."); return; }
     if (f.kind === "datos") { setErr("El archivo de datos se arma solo con la información del cliente."); return; }
-    if (!window.confirm(`¿Borrar «${f.name}»? No se puede deshacer.`)) return;
-    void run(() => api.post("/drive/file/delete", { client_id: clientOf(f), name: f.name }), "Archivo borrado.");
+    void run(() => api.post("/drive/files/trash", { client_id: clientOf(f), names: [f.name] }), "Enviado a la papelera. Lo recuperas desde la carpeta «Papelera».");
+  };
+  const picked = (data?.files || []).filter((f) => sel.has(f.name));
+  const toggle = (f: DFile) => { if (f.kind === "datos") return; setSel((p) => { const n = new Set(p); if (n.has(f.name)) n.delete(f.name); else n.add(f.name); return n; }); };
+  const cid = data?.client_id || "";
+  const bulk = (what: "trash" | "restore" | "purge") => {
+    if (!picked.length) return;
+    if (what === "purge" && !window.confirm(`¿Eliminar para siempre ${picked.length} archivo(s)? No se puede deshacer.`)) return;
+    const ok = what === "trash" ? "Enviado a la papelera." : what === "restore" ? "Archivos restaurados." : "Eliminado para siempre.";
+    void run(async () => { await api.post(`/drive/files/${what}`, { client_id: cid, names: picked.map((f) => f.name) }); setSel(new Set()); setSelMode(false); }, ok);
+  };
+  const bulkDownload = () => {
+    if (picked.length === 1) { downloadFile(picked[0]); return; }
+    if (picked.length > 120) { setErr("Elige hasta 120 archivos, o descarga toda la carpeta en ZIP."); return; }
+    void download(`/api/drive/files/zip?client_id=${encodeURIComponent(cid)}&names=${encodeURIComponent(picked.map((f) => f.name).join("|"))}`, "seleccion.zip", "sel");
   };
   const delClient = (fo: Folder) => {
     const id = fo.key;
@@ -114,7 +133,10 @@ export default function DrivePage() {
         {data && last && data.level !== "files" && data.folders.length > 0 && (
           <button className="btn-secondary !py-1 text-xs" disabled={busy === "cur"} onClick={() => void download(zipUrl(path), `${last.name}.zip`, "cur")}>{busy === "cur" ? <Spinner /> : "⬇ ZIP de esta carpeta"}</button>
         )}
-        {data?.level === "files" && path && <button className="btn-secondary !py-1 text-xs" disabled={busy === "cur"} onClick={() => void download(zipUrl(path), `${last?.name || "carpeta"}.zip`, "cur")}>{busy === "cur" ? <Spinner /> : "⬇ ZIP"}</button>}
+        {data?.level === "files" && data.files.some((f) => f.kind !== "datos") && (
+          <button className={`btn-secondary !py-1 text-xs ${selMode ? "!bg-brand-600 !text-white" : ""}`} onClick={() => { setSelMode(!selMode); setSel(new Set()); }}>{selMode ? "✕ Cancelar selección" : "☑ Seleccionar"}</button>
+        )}
+        {data?.level === "files" && path && !data.trash && <button className="btn-secondary !py-1 text-xs" disabled={busy === "cur"} onClick={() => void download(zipUrl(path), `${last?.name || "carpeta"}.zip`, "cur")}>{busy === "cur" ? <Spinner /> : "⬇ ZIP"}</button>}
       </div>
 
       <nav className="flex items-center gap-1 overflow-x-auto whitespace-nowrap pb-1 text-sm">
@@ -125,6 +147,20 @@ export default function DrivePage() {
           </span>
         ))}
       </nav>
+      {selMode && (
+        <div className="card sticky top-0 z-20 flex flex-wrap items-center gap-2 !p-2 text-sm">
+          <b>{sel.size} seleccionado(s)</b>
+          <button className="btn-secondary !py-1 text-xs" onClick={() => setSel(new Set((data?.files || []).filter((f) => f.kind !== "datos").map((f) => f.name)))}>Todos</button>
+          <button className="btn-secondary !py-1 text-xs" onClick={() => setSel(new Set())} disabled={!sel.size}>Ninguno</button>
+          <span className="flex-1" />
+          <button className="btn-secondary !py-1 text-xs" disabled={!sel.size || busy === "sel"} onClick={bulkDownload}>{busy === "sel" ? <Spinner /> : "⬇ Descargar"}</button>
+          {data?.trash
+            ? <><button className="btn-secondary !py-1 text-xs" disabled={!sel.size} onClick={() => bulk("restore")}>↩ Restaurar</button>
+                <button className="btn-secondary !py-1 text-xs !text-red-600" disabled={!sel.size} onClick={() => bulk("purge")}>Eliminar para siempre</button></>
+            : <button className="btn-secondary !py-1 text-xs !text-red-600" disabled={!sel.size} onClick={() => bulk("trash")}>🗑 Enviar a la papelera</button>}
+        </div>
+      )}
+      {data?.trash && !selMode && <p className="text-xs text-slate-500">Papelera de esta carpeta: restaura lo que necesites o elimínalo para siempre (usa «Seleccionar»).</p>}
       {qs && <p className="text-xs text-slate-500">Resultados de «{qs}»{data?.total_clients != null ? ` · ${data.total_clients} cliente(s)` : ""}.</p>}
       {note && <p className="text-xs text-emerald-700">{note}</p>}
       {err && <div className="card !p-2 text-sm text-red-600">{err} <button className="underline" onClick={() => { setErr(""); setPath(""); }}>Ir al inicio</button></div>}
@@ -136,7 +172,7 @@ export default function DrivePage() {
           {data.folders.map((f) => (
             <div key={f.path} className={`card relative !p-0 ${view === "icons" ? "" : "flex items-center"}`}>
               <button className={`flex min-w-0 flex-1 items-center gap-2 p-2 text-left ${view === "icons" ? "flex-col text-center" : ""}`} onClick={() => setPath(f.path)}>
-                <span style={{ fontSize: view === "icons" ? px * 0.42 : 22 }}>{f.group === "fotos" ? "🖼️" : f.group === "escaneos" ? "🗂️" : "📁"}</span>
+                <span style={{ fontSize: view === "icons" ? px * 0.42 : 22 }}>{f.group === "papelera" ? "🗑️" : f.group?.startsWith("fotos") ? "🖼️" : f.group === "escaneos" ? "🗂️" : "📁"}</span>
                 <span className="min-w-0 max-w-full"><span className="block truncate text-sm font-medium">{f.name}</span><span className="block text-[11px] text-slate-500">{f.count} {f.unit}</span></span>
               </button>
               <button className={`px-2 py-1 text-slate-500 hover:text-slate-900 ${view === "icons" ? "absolute right-0 top-0" : ""}`} aria-label="Acciones" onClick={(e) => { e.stopPropagation(); setMenu(menu === f.path ? null : f.path); }}>⋯</button>
@@ -162,15 +198,16 @@ export default function DrivePage() {
             <div className="grid gap-2" style={grid}>
               {data.files.map((f) => (
                 <div key={f.name + f.kind + f.url} className="card relative !p-1.5">
-                  <button className="block w-full" onClick={() => setOpen(f)} title={dname(f)}>
+                  <button className="block w-full" onClick={() => (selMode ? toggle(f) : setOpen(f))} title={dname(f)}>
                     <span className="flex items-center justify-center overflow-hidden rounded bg-slate-100" style={{ height: px * 0.78 }}>
                       {isImg(f) ? <img src={inl(f)} alt={f.name} loading="lazy" className="h-full w-full object-cover" /> : <span style={{ fontSize: px * 0.4 }}>{icon(f)}</span>}
                     </span>
-                    <span className="mt-1 block truncate text-xs">{f.kind === "datos" ? f.label : f.name}</span>
+                    <span className="mt-1 block truncate text-xs">{shown(f)}</span>
                     <span className="block text-[10px] text-slate-400">{KIND[f.kind] || f.kind}{f.older_count ? ` · +${f.older_count} ant.` : ""}</span>
                   </button>
+                  {selMode && f.kind !== "datos" && <input type="checkbox" aria-label="Elegir" checked={sel.has(f.name)} onChange={() => toggle(f)} className="absolute left-2 top-2 z-10 h-5 w-5" />}
                   <button className="absolute right-1 top-1 rounded bg-white/80 px-1.5 text-slate-600 shadow hover:bg-white" aria-label="Acciones" onClick={(e) => { e.stopPropagation(); setMenu(menu === f.url ? null : f.url); }}>⋯</button>
-                  {menu === f.url && <FileMenu f={f} onOpen={() => { setMenu(null); setOpen(f); }} onDl={(fmt) => { setMenu(null); void downloadFile(f, fmt); }} onMove={() => { setMenu(null); setMoveFile(f); }} onDel={() => { setMenu(null); delFile(f); }} />}
+                  {menu === f.url && <FileMenu f={f} trash={!!data?.trash} onRestore={() => { setMenu(null); void run(() => api.post("/drive/files/restore", { client_id: clientOf(f), names: [f.name] }), "Restaurado."); }} onPurge={() => { setMenu(null); if (window.confirm("¿Eliminar para siempre? No se puede deshacer.")) void run(() => api.post("/drive/files/purge", { client_id: clientOf(f), names: [f.name] }), "Eliminado para siempre."); }} onOpen={() => { setMenu(null); setOpen(f); }} onDl={(fmt) => { setMenu(null); void downloadFile(f, fmt); }} onMove={() => { setMenu(null); setMoveFile(f); }} onDel={() => { setMenu(null); delFile(f); }} />}
                 </div>
               ))}
             </div>
@@ -179,12 +216,13 @@ export default function DrivePage() {
               {data.files.map((f) => (
                 <Fragment key={f.name + f.kind + f.url}>
                   <div className="card relative flex items-center gap-2 !p-1.5">
-                    <button className="flex min-w-0 flex-1 items-center gap-2 text-left" onClick={() => setOpen(f)}>
+                    {selMode && f.kind !== "datos" && <input type="checkbox" aria-label="Elegir" checked={sel.has(f.name)} onChange={() => toggle(f)} className="h-5 w-5 flex-none" />}
+                    <button className="flex min-w-0 flex-1 items-center gap-2 text-left" onClick={() => (selMode ? toggle(f) : setOpen(f))}>
                       <span className="flex h-10 w-10 flex-none items-center justify-center overflow-hidden rounded bg-slate-100 text-xl">
                         {isImg(f) ? <img src={inl(f)} alt="" loading="lazy" className="h-full w-full object-cover" /> : icon(f)}
                       </span>
                       <span className="min-w-0">
-                        <span className="block truncate text-sm">{f.kind === "datos" ? f.label : f.name}</span>
+                        <span className="block truncate text-sm">{shown(f)}</span>
                         <span className="block truncate text-[11px] text-slate-500">{KIND[f.kind] || f.kind}{f.at ? ` · ${f.at}` : ""}{f.by ? ` · ${f.by}` : ""}{f.older_count ? ` · +${f.older_count} anterior(es)` : ""}</span>
                       </span>
                     </button>
@@ -194,7 +232,7 @@ export default function DrivePage() {
                       </select>
                     )}
                     <button className="px-2 py-1 text-slate-500 hover:text-slate-900" aria-label="Acciones" onClick={(e) => { e.stopPropagation(); setMenu(menu === f.url ? null : f.url); }}>⋯</button>
-                    {menu === f.url && <FileMenu f={f} onOpen={() => { setMenu(null); setOpen(f); }} onDl={(fmt) => { setMenu(null); void downloadFile(f, fmt); }} onMove={() => { setMenu(null); setMoveFile(f); }} onDel={() => { setMenu(null); delFile(f); }} />}
+                    {menu === f.url && <FileMenu f={f} trash={!!data?.trash} onRestore={() => { setMenu(null); void run(() => api.post("/drive/files/restore", { client_id: clientOf(f), names: [f.name] }), "Restaurado."); }} onPurge={() => { setMenu(null); if (window.confirm("¿Eliminar para siempre? No se puede deshacer.")) void run(() => api.post("/drive/files/purge", { client_id: clientOf(f), names: [f.name] }), "Eliminado para siempre."); }} onOpen={() => { setMenu(null); setOpen(f); }} onDl={(fmt) => { setMenu(null); void downloadFile(f, fmt); }} onMove={() => { setMenu(null); setMoveFile(f); }} onDel={() => { setMenu(null); delFile(f); }} />}
                   </div>
                   {f.older?.map((o) => (
                     <div key={o.name} className="ml-6 flex items-center justify-between rounded bg-slate-50 px-2 py-1 text-xs">
@@ -222,16 +260,19 @@ export default function DrivePage() {
   );
 }
 
-function FileMenu({ f, onOpen, onDl, onMove, onDel }: { f: DFile; onOpen: () => void; onDl: (fmt?: string) => void; onMove: () => void; onDel: () => void }) {
-  const editable = f.kind !== "foto" && f.kind !== "datos";
+function FileMenu({ f, trash, onRestore, onPurge, onOpen, onDl, onMove, onDel }: { f: DFile; trash: boolean; onRestore: () => void; onPurge: () => void; onOpen: () => void; onDl: (fmt?: string) => void; onMove: () => void; onDel: () => void }) {
+  const movable = f.kind !== "foto" && f.kind !== "datos" && !trash;
+  const row = "block w-full px-3 py-1.5 text-left hover:bg-slate-100";
   return (
-    <div className="pop-solid absolute right-1 top-8 z-20 w-52 rounded border border-slate-200 bg-white py-1 text-sm shadow-lg" onClick={(e) => e.stopPropagation()}>
-      <button className="block w-full px-3 py-1.5 text-left hover:bg-slate-100" onClick={onOpen}>Abrir</button>
+    <div className="pop-solid absolute right-1 top-8 z-20 w-56 rounded border border-slate-200 bg-white py-1 text-sm shadow-lg" onClick={(e) => e.stopPropagation()}>
+      <button className={row} onClick={onOpen}>Abrir</button>
       {f.kind === "datos"
-        ? <>{[["txt", "TXT"], ["docx", "Word"], ["xlsx", "Excel"]].map(([k, l]) => <button key={k} className="block w-full px-3 py-1.5 text-left hover:bg-slate-100" onClick={() => onDl(k)}>Descargar como {l}</button>)}</>
-        : <button className="block w-full px-3 py-1.5 text-left hover:bg-slate-100" onClick={() => onDl()}>Descargar</button>}
-      {editable && <button className="block w-full px-3 py-1.5 text-left hover:bg-slate-100" onClick={onMove}>Mover a otra carpeta…</button>}
-      {editable && <button className="block w-full px-3 py-1.5 text-left text-red-600 hover:bg-slate-100" onClick={onDel}>Borrar</button>}
+        ? <>{[["txt", "TXT"], ["docx", "Word"], ["xlsx", "Excel"]].map(([k, l]) => <button key={k} className={row} onClick={() => onDl(k)}>Descargar como {l}</button>)}</>
+        : <button className={row} onClick={() => onDl()}>Descargar</button>}
+      {movable && <button className={row} onClick={onMove}>Mover a otra carpeta…</button>}
+      {trash && <button className={row} onClick={onRestore}>↩ Restaurar</button>}
+      {trash && <button className={`${row} text-red-600`} onClick={onPurge}>Eliminar para siempre</button>}
+      {!trash && f.kind !== "datos" && <button className={`${row} text-red-600`} onClick={onDel}>🗑 Enviar a la papelera</button>}
     </div>
   );
 }
@@ -252,7 +293,7 @@ function Viewer({ f, list, onOpen, onClose, onDownload }: { f: DFile; list: DFil
   return (
     <div className="fixed inset-0 z-[85] flex flex-col bg-black/85" onClick={onClose}>
       <div className="flex items-center gap-2 p-2 text-sm text-white" onClick={(e) => e.stopPropagation()}>
-        <span className="min-w-0 flex-1 truncate">{f.kind === "datos" ? f.label : f.name}</span>
+        <span className="min-w-0 flex-1 truncate">{f.kind === "datos" || f.kind === "foto" ? f.label : f.name}</span>
         {idx >= 0 && list.length > 1 && <span className="text-xs opacity-70">{idx + 1} / {list.length}</span>}
         {f.kind === "datos" && (
           <select aria-label="Formato de descarga" className="rounded bg-white/15 px-2 py-1 text-white" value={dfmt} onChange={(e) => setDfmt(e.target.value)}>

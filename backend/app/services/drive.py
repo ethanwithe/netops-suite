@@ -5,6 +5,7 @@ No duplica nada: se arma con los clientes, sus reportes generados, escaneos y fo
 """
 import datetime as dt
 import io
+import os
 import re
 import unicodedata
 from typing import Dict, List, Optional, Tuple
@@ -74,8 +75,70 @@ def scan_group(r: dict) -> str:
     return f"esc-{slug}" if slug and slug != "archivos-escaneados" else "escaneos"
 
 
-def client_files(db: Session, c: models.Client, versions: bool = False) -> List[dict]:
-    """Archivos de la carpeta de un cliente: reportes, escaneos, ZIP, fotos y el archivo de datos."""
+def _slug(t: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", _norm(t or "")).strip("-")[:24]
+
+
+def group_label(g: str) -> str:
+    """Nombre de una carpeta de fotos: «fotos» -> Fotos; «fotos.cliente» -> FOTOS_LADO_CLIENTE; «….orig» -> Originales."""
+    from app.services.zip_plans import _lado_folder, lado_label
+    parts = g.split(".")
+    if parts[-1] == "orig":
+        return "Originales"
+    if len(parts) > 1:
+        return _lado_folder(lado_label(parts[1].replace("-", "_")))
+    return "Fotos"
+
+
+def photo_files(db: Session, c: models.Client, trashed: bool = False) -> List[dict]:
+    """Fotos de la carpeta: salen de las ventanas de fotos del cliente, ordenadas como en el ZIP de evidencia
+    (Fotos > FOTOS_LADO_… > Originales), con nombres cortos unidos con guion bajo."""
+    from app.services.zip_plans import short_name
+    rows = db.query(models.UserWorkspace).filter(models.UserWorkspace.client_id == c.id, models.UserWorkspace.key.like("foto:%")).all()
+    out, seen, used = [], set(), set()
+    for w in rows:
+        st = w.state if isinstance(w.state, dict) else {}
+        for e in st.get("extras") or []:
+            if not isinstance(e, dict) or not e.get("path"):
+                continue
+            name = os.path.basename(str(e["path"]))
+            if not IMG.search(name) or name in seen:
+                continue
+            seen.add(name)
+            if (e.get("trashed") is True) != trashed:
+                continue
+            nm = str(e.get("nombre") or "foto")
+            orig = bool(re.search(r"\(\s*original\s*\)\s*$", nm, re.I))
+            lado = _slug(str(e.get("lado") or ""))
+            group = "fotos" + (f".{lado}" if lado else "") + (".orig" if orig else "")
+            ext = os.path.splitext(name)[1].lower() or ".jpg"
+            base, k, label = short_name(re.sub(r"\s*\(\s*original\s*\)\s*$", "", nm, flags=re.I)), 1, ""    # la carpeta Originales ya lo indica
+            while True:
+                label = f"{base}{'' if k == 1 else f'_{k}'}{ext}"
+                if (group, label) not in used:
+                    break
+                k += 1
+            used.add((group, label))
+            out.append({"name": name, "label": label, "kind": "foto", "url": f"/api/files/uploads/{name}", "at": "", "by": "",
+                        "source": "upload", "group": group, "client_id": c.id, "trashed": trashed})
+    if not trashed:                      # fotos que solo aparecen dentro de las celdas del reporte (formato antiguo)
+        for n in sorted(retention._names([w.state for w in rows])):
+            if IMG.search(n) and n not in seen:
+                seen.add(n)
+                stem, ext = os.path.splitext(n)
+                label, k = short_name(stem) + ext.lower(), 1
+                while ("fotos", label) in used:
+                    k += 1
+                    label = f"{short_name(stem)}_{k}{ext.lower()}"
+                used.add(("fotos", label))
+                out.append({"name": n, "label": label, "kind": "foto", "url": f"/api/files/uploads/{n}", "at": "", "by": "",
+                            "source": "upload", "group": "fotos", "client_id": c.id, "trashed": False})
+    return out
+
+
+def client_files(db: Session, c: models.Client, versions: bool = False, trashed: bool = False) -> List[dict]:
+    """Archivos de la carpeta de un cliente: reportes, escaneos, fotos y el archivo de datos.
+    trashed=True devuelve solo lo que está en la papelera de la carpeta."""
     out = []
     older: Dict[str, List[dict]] = {}
     for r in c.reportes or []:
@@ -86,21 +149,21 @@ def client_files(db: Session, c: models.Client, versions: bool = False) -> List[
         fn = r.get("filename")
         if not fn or r.get("tipo") == "anterior":
             continue
+        if bool(r.get("trashed_at")) != trashed:
+            continue
+        # el ZIP de evidencia no se lista aparte: las mismas fotos están en la carpeta «Fotos» y la carpeta se descarga en ZIP
+        if fn.lower().endswith(".zip") and str(r.get("nombre") or "").startswith("Evidencia"):
+            continue
         d = {"name": fn, "label": r.get("nombre") or fn, "kind": r.get("tipo") or "reporte", "url": r.get("url") or "",
              "at": r.get("generado", ""), "by": r.get("por", ""), "source": "output",
-             "group": scan_group(r) if r.get("tipo") == "escaneo" else "", "folder": r.get("carpeta") or "", "client_id": c.id}
+             "group": scan_group(r) if r.get("tipo") == "escaneo" else "", "folder": r.get("carpeta") or "", "client_id": c.id,
+             "trashed": trashed}
         if versions and fn in older:
             d["older"] = [{"name": o["filename"], "label": o.get("nombre", ""), "url": o.get("url", ""), "at": o.get("generado", "")} for o in older[fn]]
         elif fn in older:
             d["older_count"] = len(older[fn])
         out.append(d)
-    ws = [w.state for w in db.query(models.UserWorkspace).filter(models.UserWorkspace.client_id == c.id, models.UserWorkspace.key.like("foto:%")).all()]
-    seen = set()
-    for n in sorted(retention._names(ws)):
-        if IMG.search(n) and n not in seen:
-            seen.add(n)
-            out.append({"name": n, "label": n, "kind": "foto", "url": f"/api/files/uploads/{n}", "at": "", "by": "", "source": "upload",
-                        "group": "fotos", "client_id": c.id})
+    out += photo_files(db, c, trashed)
     out.sort(key=lambda d: (d["kind"] == "foto", d["at"] or ""), reverse=False)
     return out
 
