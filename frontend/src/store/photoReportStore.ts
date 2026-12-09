@@ -671,6 +671,15 @@ export function importReport(tipo: FotoTipo, saved: unknown): void {
 
 export const newCell = (descripcion = "", bloque = ""): Cell => ({ id: uid(), descripcion, imagePath: "", imageUrl: "", incluir: false, bloque });
 
+/** Ventana nueva «tal cual» otra: título, secciones y celdas (sin fotos ni textos del reporte). */
+export function copyReportStructure(from: FotoTipo, to: FotoTipo): void {
+  const src = storeOf(from).state;
+  setState(to, {
+    titulo: src.titulo,
+    sections: src.sections ? src.sections.map((s) => ({ id: uid(), lado: s.lado, cells: s.cells.map((c) => newCell(c.descripcion, c.bloque)) })) : null,
+  });
+}
+
 export function setSections(tipo: FotoTipo, sections: Section[] | null): void {
   setState(tipo, { sections });
 }
