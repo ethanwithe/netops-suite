@@ -76,7 +76,7 @@ def list_windows(db: Session = Depends(get_db)):
 
 
 @router.post("/windows", response_model=schemas.PhotoWindowOut)
-def create_window(payload: schemas.PhotoWindowIn, db: Session = Depends(get_db)):
+def create_window(payload: schemas.PhotoWindowIn, db: Session = Depends(get_db), user: models.User = Depends(current_user)):
     nombre = payload.nombre.strip()
     if not nombre:
         raise HTTPException(400, "Escribe un nombre para la ventana.")
@@ -105,6 +105,11 @@ def create_window(payload: schemas.PhotoWindowIn, db: Session = Depends(get_db))
             src = [(it["categoria"], it["nombre"], it.get("orden", (i + 1) * 10)) for i, it in enumerate(seed)]
         for cat, nom, orden in src:
             db.add(models.PhotoItem(tipo=win.id, categoria=cat, nombre=nom, orden=orden))
+    # «Tal cual»: también el diseño base (secciones y opciones) del tipo de origen
+    if base and not payload.items:
+        src = db.get(models.AppSetting, f"rf_base:{base}")
+        if src and isinstance(src.value, dict) and src.value.get("sections"):
+            db.add(models.AppSetting(key=f"rf_base:{win.id}", value=src.value, updated_by=getattr(user, "username", None)))
     db.commit()
     db.refresh(win)
     cache.delete_prefix("items:")

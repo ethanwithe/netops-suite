@@ -3,6 +3,7 @@ import LogoPicker from "./LogoPicker";
 import { apiErrorMessage } from "../api/client";
 import { NO_LOGO } from "../logo";
 import type { LogoSel } from "../logo";
+import { usePhotoWindows } from "../store/photoWindows";
 import type { PhotoWindow, WindowInput } from "../store/photoWindows";
 
 const BASES = [
@@ -58,6 +59,17 @@ export default function WindowEditor({ initial, onSave, onCancel, onDelete }: Pr
   const [logoIzq, setLogoIzq] = useState<LogoSel>(toSel(c.logoIzq));
   const [logoDer, setLogoDer] = useState<LogoSel>(toSel(c.logoDer));
   const [base, setBase] = useState("fibra");
+  const { list: windows } = usePhotoWindows();
+  const others = windows.filter((w) => w.id !== initial?.id);
+  // Al elegir una ventana propia como modelo se copian también sus valores por defecto (campos y logos)
+  function pickBase(v: string) {
+    setBase(v);
+    const w = others.find((x) => x.id === v);
+    if (!w) return;
+    const k = w.config ?? {};
+    setProy(k.proy ?? ""); setCliente(k.cliente ?? ""); setSot(k.sot ?? ""); setCid(k.cid ?? ""); setContrata(k.contrata ?? "");
+    setLogoIzq(toSel(k.logoIzq)); setLogoDer(toSel(k.logoDer));
+  }
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -73,6 +85,7 @@ export default function WindowEditor({ initial, onSave, onCancel, onDelete }: Pr
         nombre: nombre.trim(),
         config: { proy, cliente, sot, cid, contrata, logoIzq: { id: logoIzq.id }, logoDer: { id: logoDer.id } },
         copiar_de: initial ? undefined : base === "pj" ? "" : base,
+        desde: initial ? undefined : base,
         items: !initial && base === "pj" ? pjItems() : undefined,
       });
     } catch (e) {
@@ -115,12 +128,16 @@ export default function WindowEditor({ initial, onSave, onCancel, onDelete }: Pr
         {!initial && (
           <label className="block text-sm">
             <span className="mb-1 block text-xs font-medium text-slate-500">Ítems iniciales</span>
-            <select className="input w-full" value={base} onChange={(e) => setBase(e.target.value)}>
-              {BASES.map((b) => (
+            <select className="input w-full" value={base} onChange={(e) => pickBase(e.target.value)}>
+              {BASES.slice(0, 4).map((b) => (
                 <option key={b.value} value={b.value}>
                   {b.label}
                 </option>
               ))}
+              {others.map((w) => (
+                <option key={w.id} value={w.id}>Copiar la ventana «{w.nombre}» (completa)</option>
+              ))}
+              <option value="">{BASES[4].label}</option>
             </select>
           </label>
         )}

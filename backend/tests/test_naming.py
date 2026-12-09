@@ -56,3 +56,15 @@ def test_ventana_nueva_copia_los_items_del_tipo_elegido(client):
         ids[base] = r.json()["id"]
     assert "INSTALACION Y IDENTIFICACION DE EQUIPOS" in cats(ids["gpon_ont"])
     assert "INSTALACION Y IDENTIFICACION DE EQUIPOS" not in cats(ids["fibra"])
+
+
+def test_ventana_copia_otra_ventana_y_su_diseno(client):
+    r = client.post("/api/photos/windows", json={"nombre": "Origen", "config": {"proy": "P1"}, "copiar_de": "gpon_ont"})
+    src = r.json()["id"]
+    assert client.put(f"/api/designs/rf/{src}", json={"sections": [{"lado": "cliente", "cells": [{"descripcion": "Foto A"}]}], "opciones": []}).status_code == 200
+    r2 = client.post("/api/photos/windows", json={"nombre": "Copia", "config": {}, "copiar_de": src})
+    new = r2.json()["id"]
+    a = {(i["categoria"], i["nombre"]) for i in client.get("/api/photos/items", params={"tipo": src}).json()}
+    b = {(i["categoria"], i["nombre"]) for i in client.get("/api/photos/items", params={"tipo": new}).json()}
+    assert a and a == b
+    assert client.get(f"/api/designs/rf/{new}").json()["base"]["sections"][0]["cells"][0]["descripcion"] == "Foto A"

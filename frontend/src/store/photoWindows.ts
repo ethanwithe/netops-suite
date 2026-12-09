@@ -4,7 +4,7 @@
  */
 import { useSyncExternalStore } from "react";
 import { api } from "../api/client";
-import { forgetWindow } from "./photoReportStore";
+import { copyReportStructure, forgetWindow } from "./photoReportStore";
 import type { WindowConfig } from "./photoReportStore";
 
 export interface PhotoWindow {
@@ -58,12 +58,16 @@ export interface WindowInput {
   config: WindowConfig;
   /** Solo al crear. "" = empezar sin ítems. */
   copiar_de?: string;
+  /** Solo al crear (uso interno de la pantalla): de qué ventana se copió, para copiar también su estructura. */
+  desde?: string;
   /** Solo al crear: ítems explícitos (categoría = título de sección, nombre = descripción). */
   items?: { categoria: string; nombre: string }[];
 }
 
 export async function createWindow(input: WindowInput): Promise<PhotoWindow> {
-  const { data } = await api.post<PhotoWindow>("/photos/windows", input);
+  const { desde, ...body } = input;
+  const { data } = await api.post<PhotoWindow>("/photos/windows", body);
+  if (desde && desde !== "pj") copyReportStructure(desde, data.id);
   set({ list: [...state.list, data] });
   return data;
 }
