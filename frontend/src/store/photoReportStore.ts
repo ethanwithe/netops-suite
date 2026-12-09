@@ -13,6 +13,7 @@
 import { useCallback, useMemo, useSyncExternalStore } from "react";
 import { usePersistentState } from "./persistentState";
 import { syncClient, toISODate } from "./clients";
+import { previewRecorrido } from "./naming";
 import { api, apiErrorMessage } from "../api/client";
 import { NO_LOGO, logoPayload } from "../logo";
 import type { LogoSel } from "../logo";
@@ -872,32 +873,9 @@ export function upgradeSections(tipo: FotoTipo, old: Section[], ordered: Catalog
 // UTILIDADES
 // ============================================================
 
-// Misma regla que backend/app/services/naming.py (vista previa; el nombre
-// real lo decide el servidor y se muestra al terminar de generar).
-const INVALID_FILENAME_CHARS = /[\\/:*?"<>|\u0000-\u001f\u007f]/g;
-const SOT_PREFIX = /^\s*SOT\s*[-_:.#]*\s*/i;
-
-function cleanPart(text: string): string {
-  return text
-    .replace(INVALID_FILENAME_CHARS, " ")
-    .replace(/\s+/g, " ")
-    .replace(/^[ .]+|[ .]+$/g, "")
-    .slice(0, 100)
-    .replace(/[ .]+$/, "");
-}
-
-/** ISD-RECORRIDO-<SOT>-<CID>-<versión>.pdf (misma regla que backend/app/services/naming.py). */
-export function previewFilename(sot: string, cid: string, version = "01"): string {
-  const sotClean = cleanPart(sot.replace(SOT_PREFIX, ""));
-  const cidClean = cleanPart(cid);
-  let v = cleanPart(version) || "01";
-  if (/^\d+$/.test(v)) v = v.padStart(2, "0");
-  const parts = ["ISD", "RECORRIDO"];
-  if (sotClean) parts.push(sotClean);
-  if (cidClean) parts.push(cidClean);
-  if (!sotClean && !cidClean) parts.push("<fecha y hora>");
-  parts.push(v);
-  return `${parts.join("-")}.pdf`;
+/** Nombre del PDF según la plantilla vigente (por defecto ISD-RECORRIDO-<0CID>_<0SOT>-<versión>.pdf). */
+export function previewFilename(sot: string, cid: string, version = "01", extra: { cliente?: string; contrata?: string; proy?: string } = {}): string {
+  return previewRecorrido({ sot, cid, version, ...extra });
 }
 
 // ============================================================

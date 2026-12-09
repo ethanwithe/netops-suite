@@ -70,6 +70,7 @@ function adopt(me: Me): void {
   if (changed) { window.location.reload(); return; }
   applyTenantTheme(me.tenant?.theme);
   set({ me, loading: false, notice: "" });
+  void import("./naming").then((m) => m.refreshNaming());
 }
 
 export async function loadMe(): Promise<void> {

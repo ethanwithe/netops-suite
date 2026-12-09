@@ -20,6 +20,7 @@ from app.routers import local_tools as local_router
 from app.routers import trafficgen as trafficgen_router
 from app.routers import owner as owner_router
 from app.routers import scan as scan_router
+from app.routers import naming as naming_router
 from app.routers import drive as drive_router
 from app.routers import tenant_self as tenant_self_router
 from app.routers import cloud as cloud_router
@@ -95,6 +96,7 @@ app.include_router(local_router.router)
 app.include_router(trafficgen_router.router)
 app.include_router(owner_router.router)
 app.include_router(scan_router.router)
+app.include_router(naming_router.router)
 app.include_router(drive_router.router)
 app.include_router(tenant_self_router.router)
 app.include_router(cloud_router.router)

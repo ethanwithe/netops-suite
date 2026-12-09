@@ -2,8 +2,11 @@
 naming.py
 Nombres de archivo para los PDF generados (sin dependencias externas).
 
-Reporte fotográfico:  ISD-RECORRIDO-<sot>-<cid>-<versión>.pdf
-Ejemplo:              ISD-RECORRIDO-9878773-1234567-01.pdf
+Reporte fotográfico:  ISD-RECORRIDO-<0cid>_<0sot>-<versión>.pdf
+Ejemplo:              ISD-RECORRIDO-09866_02334-01.pdf
+
+Los nombres salen de una plantilla con {campos} (ver TOKENS) que el administrador puede cambiar (para todos o solo
+para él). Este archivo también viaja en el paquete de generación sin conexión (Pyodide): solo usa la librería estándar.
 """
 
 import re
@@ -93,3 +96,86 @@ def build_recorrido_filename(sot, cid, version="01", now=None):
         parts.append(now.strftime("%Y%m%d_%H%M%S"))
     parts.append(v)
     return "-".join(parts) + ".pdf"
+
+
+# ------------------------------------------------------------------ plantillas de nombre
+KINDS = {
+    "recorrido": "Reporte fotográfico",
+    "pj": "Poder Judicial",
+    "checklist": "CheckList (PDF y Word)",
+    "grafica": "Gráfica (PDF y PowerPoint)",
+}
+DEFAULT_TEMPLATES = {
+    "recorrido": "ISD-RECORRIDO-{cid0}_{sot0}-{version}",
+    "pj": "ID_{sotp}_{sede}",
+    "checklist": "checklist[_sot_{sot}][-{cliente}]",
+    "grafica": "{nombre}",
+}
+TOKENS = {
+    "sot": "SOT (sin el texto «SOT»)",
+    "sot0": "SOT con un 0 delante",
+    "sotp": "SOT-<número>",
+    "cid": "CID",
+    "cid0": "CID con un 0 delante",
+    "cliente": "Nombre del cliente",
+    "sede": "Sede",
+    "proy": "Proyecto",
+    "contrata": "Contrata",
+    "version": "Versión",
+    "nombre": "Nombre del documento",
+    "fecha": "Fecha de hoy (AAAAMMDD)",
+    "hora": "Hora (HHMMSS)",
+}
+MAX_TPL_LEN = 200
+_TOKEN_RE = re.compile(r"\{(\w+)\}")
+_GROUP_RE = re.compile(r"\[([^\[\]]*)\]")
+_SEP_RUN = re.compile(r"([-_. ])[-_. ]+")
+
+
+def clean_template(tpl: Optional[str], kind: str = "") -> str:
+    """Plantilla válida (sin caracteres prohibidos, solo campos conocidos) o '' si no sirve."""
+    t = _INVALID_CHARS.sub("", str(tpl or "")).strip()[:MAX_TPL_LEN]
+    t = re.sub(r"\.(pdf|docx|pptx)$", "", t, flags=re.IGNORECASE)
+    if not t or not _TOKEN_RE.search(t) and not t.strip("-_. "):
+        return ""
+    return t if all(k in TOKENS for k in _TOKEN_RE.findall(t)) else ""
+
+
+def _digits0(value) -> str:
+    v = clean_part(value)
+    return "0" + v if v else ""
+
+
+def template_values(data: dict, now: Optional[dt.datetime] = None) -> dict:
+    now = now or dt.datetime.now()
+    sot = clean_part(_SOT_PREFIX.sub("", str(data.get("sot") or "")))
+    cid = clean_part(data.get("cid"))
+    v = clean_part(data.get("version")) or ""
+    if v.isdigit():
+        v = v.zfill(2)
+    return {
+        "sot": sot, "sot0": "0" + sot if sot else "", "sotp": "SOT-" + sot if sot else "",
+        "cid": cid, "cid0": "0" + cid if cid else "",
+        "cliente": clean_part(data.get("cliente")), "sede": clean_part(data.get("sede")), "proy": clean_part(data.get("proy")),
+        "contrata": clean_part(data.get("contrata")), "version": v, "nombre": clean_part(data.get("nombre")),
+        "fecha": now.strftime("%Y%m%d"), "hora": now.strftime("%H%M%S"),
+    }
+
+
+def render_name(tpl: Optional[str], kind: str, data: dict, ext: str = ".pdf", now: Optional[dt.datetime] = None) -> str:
+    """Nombre final. [ ... ] = parte opcional (se omite si algún campo de adentro está vacío)."""
+    t = clean_template(tpl, kind) or DEFAULT_TEMPLATES[kind]
+    vals = template_values(data, now)
+
+    def group(m):
+        toks = _TOKEN_RE.findall(m.group(1))
+        return m.group(1) if all(vals.get(k) for k in toks) else ""
+
+    used = [k for k in _TOKEN_RE.findall(t) if k not in ("fecha", "hora", "version")]
+    t = _GROUP_RE.sub(group, t)
+    name = _TOKEN_RE.sub(lambda m: vals.get(m.group(1), ""), t)
+    name = _SEP_RUN.sub(r"\1", name).strip("-_. ")
+    name = clean_part(name)
+    if not name or (used and not any(vals.get(k) for k in used)):
+        name = clean_part((name + "_" if name else "") + (now or dt.datetime.now()).strftime("%Y%m%d_%H%M%S"))
+    return name + ext

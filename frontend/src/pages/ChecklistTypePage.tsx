@@ -1,4 +1,5 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import NameTemplateButton from "../components/NameTemplateButton";
 import { Navigate, useNavigate, useParams } from "react-router-dom";
 import { api, apiErrorMessage } from "../api/client";
 import ImageUpload from "../components/ImageUpload";
@@ -386,6 +387,7 @@ function Inner({ type }: { type: CkType }) {
             <button className="btn-secondary" onClick={() => generate("docx")} disabled={!!busy} title="El mismo CheckList en Word, editable">
               {busy === "docx" ? <span className="inline-flex items-center gap-2"><Spinner />Generando Word…</span> : "Generar Word"}
             </button>
+            <NameTemplateButton kind="checklist" ext=".pdf" />
             {pdfError && <span className="text-sm text-red-600">{pdfError}</span>}
             {pdf && (
               <a href={pdf.url} target="_blank" rel="noreferrer" download={pdf.filename} className="text-sm font-medium text-brand-600 hover:underline break-all">
