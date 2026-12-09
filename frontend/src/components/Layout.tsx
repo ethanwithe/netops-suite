@@ -75,6 +75,8 @@ export default function Layout() {
   const [creating, setCreating] = useState(false);
   const { list: ckTypes } = useChecklistTypes();
   const [creatingCk, setCreatingCk] = useState(false);
+  useBackClose(creating, () => setCreating(false), "newWin");
+  useBackClose(creatingCk, () => setCreatingCk(false), "newCk");
   const inCl = pathname.startsWith("/clientes");
   const [clOpen, setClOpen] = useState(inCl);
   const clShown = clOpen;

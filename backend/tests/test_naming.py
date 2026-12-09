@@ -44,3 +44,15 @@ def test_api_para_todos_y_solo_yo(client):
     assert r.json()["kinds"]["pj"]["effective"] == DEFAULT_TEMPLATES["pj"]
     p = client.post("/api/naming/preview", json={"template": "{cid0}_{sot0}", "kind": "recorrido"})
     assert p.json()["name"] == "09866_02334.pdf"
+
+
+def test_ventana_nueva_copia_los_items_del_tipo_elegido(client):
+    def cats(win_id):
+        return {i["categoria"] for i in client.get("/api/photos/items", params={"tipo": win_id}).json()}
+    ids = {}
+    for base in ("fibra", "gpon_ont"):
+        r = client.post("/api/photos/windows", json={"nombre": "T " + base, "config": {}, "copiar_de": base})
+        assert r.status_code == 200, r.text
+        ids[base] = r.json()["id"]
+    assert "INSTALACION Y IDENTIFICACION DE EQUIPOS" in cats(ids["gpon_ont"])
+    assert "INSTALACION Y IDENTIFICACION DE EQUIPOS" not in cats(ids["fibra"])

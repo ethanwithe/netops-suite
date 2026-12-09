@@ -95,15 +95,16 @@ def create_window(payload: schemas.PhotoWindowIn, db: Session = Depends(get_db))
             if cat and nom:
                 db.add(models.PhotoItem(tipo=win.id, categoria=cat, nombre=nom, orden=(i + 1) * 10))
     elif base:
-        for it in sorted(
-            db.query(models.PhotoItem).filter(models.PhotoItem.tipo == base).all(),
-            key=_sort_key,
-        ):
-            db.add(
-                models.PhotoItem(
-                    tipo=win.id, categoria=it.categoria, nombre=it.nombre, orden=it.orden
-                )
-            )
+        rows = sorted(db.query(models.PhotoItem).filter(models.PhotoItem.tipo == base).all(), key=_sort_key)
+        if rows:
+            src = [(it.categoria, it.nombre, it.orden) for it in rows]
+        else:
+            # Esa lista aún no existe en esta cuenta: se usa su diseño base de fábrica (nunca la de otro tipo)
+            from app import seed_data as sd
+            seed = sd.SEED_PHOTO_ITEMS if base == "fibra" else sd.SEED_PHOTO_ITEMS_BY_TIPO.get(base, [])
+            src = [(it["categoria"], it["nombre"], it.get("orden", (i + 1) * 10)) for i, it in enumerate(seed)]
+        for cat, nom, orden in src:
+            db.add(models.PhotoItem(tipo=win.id, categoria=cat, nombre=nom, orden=orden))
     db.commit()
     db.refresh(win)
     cache.delete_prefix("items:")
