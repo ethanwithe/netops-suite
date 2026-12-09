@@ -289,9 +289,25 @@ def push(payload: PushIn, user: models.User = Depends(current_user), db: Session
 
 
 # ------------------------------------------------------------------ pull / changes
+def _sees_tenant(user: models.User) -> bool:
+    """Administradores y superadministradores de una contrata ven (y bajan al escritorio) los clientes de toda su contrata."""
+    return user.role in ("admin", "superadmin") and bool(user.tenant_id)
+
+
 def _visible_client_ids(db: Session, user: models.User):
-    q = db.query(models.ClientShare.client_id).filter(models.ClientShare.user_id == user.id)
-    return q
+    q = db.query(models.ClientShare.client_id)
+    if _sees_tenant(user):
+        mine = db.query(models.User.id).filter(models.User.tenant_id == user.tenant_id)
+        return q.filter(models.ClientShare.user_id.in_(mine))
+    return q.filter(models.ClientShare.user_id == user.id)
+
+
+def _participants(db: Session, ids: list[str]) -> dict[str, list[str]]:
+    out: dict[str, list[str]] = {}
+    if ids:
+        for r in db.query(models.ClientShare).filter(models.ClientShare.client_id.in_(ids)).all():
+            out.setdefault(r.client_id, []).append(r.user_id)
+    return out
 
 
 def _after(col, idcol, since: Optional[dt.datetime], cur_id: str):
@@ -329,6 +345,11 @@ def pull(entity: str, since: str = "", cursor: str = "", limit: int = 100,
     more = len(rows) > limit
     rows = rows[:limit]
     items = [mk(r) for r in rows]
+    if entity == "client" and _sees_tenant(user):
+        # el escritorio de un administrador guarda quién participa en cada cliente (para mostrar los de todos)
+        pm = _participants(db, [r.id for r in rows])
+        for it in items:
+            it["participants"] = pm.get(it["id"], [])
     nxt = ""
     if more and rows:
         last = rows[-1]

@@ -326,6 +326,16 @@ def _download_photos(h: httpx.Client, names: list[str]) -> None:
 
 
 # ------------------------------------------------------------------ aplicar lo que llega de la nube
+def _share_with(db, client_id: str, user_ids: list, tenant_id=None) -> None:
+    """Participantes reales del cliente (administrador que ve la contrata completa). Si la cuenta aún no está en este equipo se
+    deja una copia vacía e inactiva: la sincronización de usuarios la completa después."""
+    for uid in user_ids:
+        if not db.get(models.User, uid):
+            db.add(models.User(id=uid, username=f"nube-{str(uid)[:8]}", password_hash="!", role="user", active=False, tenant_id=tenant_id))
+            db.flush()
+        ca.add_participant(db, client_id, uid)
+
+
 def _apply_remote(db, user: models.User, item: dict):
     ent, eid, d = item["entity"], item["id"], item.get("data") or {}
     now = dt.datetime.utcnow()
@@ -336,11 +346,15 @@ def _apply_remote(db, user: models.User, item: dict):
                 row.deleted_at, row.deleted_by = now, "nube"
                 row.updated_at, row.version = now, (row.version or 0) + 1
             return row
+        parts = item.get("participants")
         if row is None:
-            row = models.Client(id=eid, sot=d.get("sot", ""), datos={}, reportes=[], owner_id=user.id, version=1)
+            row = models.Client(id=eid, sot=d.get("sot", ""), datos={}, reportes=[], owner_id=(parts[0] if parts else user.id), version=1)
             db.add(row)
             db.flush()
-        ca.add_participant(db, eid, user.id)
+        if parts is None:
+            ca.add_participant(db, eid, user.id)
+        else:
+            _share_with(db, eid, parts, getattr(user, "tenant_id", None))
         row.sot, row.nombre, row.fecha = d.get("sot", ""), d.get("nombre", ""), d.get("fecha", "")
         row.cid, row.proy, row.contrata = d.get("cid", ""), d.get("proy", ""), d.get("contrata", "")
         row.datos = d.get("datos") or {}
@@ -752,9 +766,14 @@ def _pull_item(db, h: httpx.Client, user: models.User, it: dict) -> int:
         t.info = {**(t.info or {}), "server": it}      # se guarda lo más nuevo de la nube para decidir
         db.commit()
         return 0
+    if ent == "workspace":
+        mine = db.get(models.ClientShare, (eid.partition("|")[0], user.id)) is not None or db.get(models.Client, eid.partition("|")[0]) is None
+    else:
+        mine = user.id in (it.get("participants") or [user.id])      # de los clientes de otros solo se baja lo escrito, no archivos
     if t and t.remote_version == it["version"]:
-        _download_photos(h, photo_names(it.get("data")))
-        _download_outputs(h, output_names(it.get("data")))
+        if mine:
+            _download_photos(h, photo_names(it.get("data")))
+            _download_outputs(h, output_names(it.get("data")))
         return 0
     if row is not None and _local_changed(db, ent, row, t):
         same = t is None and _hash(DATA[ent](row)) == _hash(it.get("data")) and not it.get("deleted")
@@ -764,8 +783,9 @@ def _pull_item(db, h: httpx.Client, user: models.User, it: dict) -> int:
             t.info = {"server": it, "reason": "version", "action": "upsert"}
             db.commit()
             return 0
-    _download_photos(h, photo_names(it.get("data")))
-    _download_outputs(h, output_names(it.get("data")))
+    if mine:
+        _download_photos(h, photo_names(it.get("data")))
+        _download_outputs(h, output_names(it.get("data")))
     _apply_remote(db, user, it)
     _mark_synced(db, ent, eid, int(it["version"]))
     return 1
