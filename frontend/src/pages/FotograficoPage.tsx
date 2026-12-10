@@ -1,4 +1,5 @@
 import { Grip } from "../utils/dragSort";
+import { logoAmbito, usePhotoWindows } from "../store/photoWindows";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, apiErrorMessage } from "../api/client";
 import ImageUpload from "../components/ImageUpload";
@@ -463,6 +464,8 @@ function RunTab({
   }), [s.titulo, s.proy, s.cliente, s.sot, s.fecha, s.cid, s.contrata, s.logoIzq, s.logoDer, s.rows, s.extras, s.sections, s.version]);
   // La contrata del usuario va por defecto (si el campo está vacío)
   const { me: meUser } = useAuth();
+  const { list: wins } = usePhotoWindows();
+  const logoScope = logoAmbito(wins.find((w) => w.id === tipo));
   const miContrata = meUser?.tenant?.name ?? "";
   useEffect(() => { if (miContrata && !s.contrata) setField(tipo, "contrata", miContrata); }, [miContrata, s.contrata, tipo]); // eslint-disable-line react-hooks/exhaustive-deps
   const ws = useWorkspace({
@@ -629,6 +632,7 @@ function RunTab({
         <div className="sm:col-span-2">
           <LogoPicker
             posicion="izq"
+            ambito={logoScope}
             label="Logo izquierda (empresa)"
             value={s.logoIzq}
             onChange={(v) => setField(tipo, "logoIzq", v)}
@@ -638,6 +642,7 @@ function RunTab({
         <div className="sm:col-span-2">
           <LogoPicker
             posicion="der"
+            ambito={logoScope}
             label="Logo derecha (Claro)"
             value={s.logoDer}
             onChange={(v) => setField(tipo, "logoDer", v)}

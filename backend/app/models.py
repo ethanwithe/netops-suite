@@ -207,6 +207,7 @@ class HeaderLogo(Base):
 
     id = Column(String, primary_key=True, default=gen_uuid)
     posicion = Column(String, nullable=False, default="izq", index=True)
+    ambito = Column(String, nullable=False, default="")      # a qué ventana pertenece: fotografico | checklist | pj | win:<id> ("" = antiguo, se ve en fotográfico)
     nombre = Column(String, nullable=False)
     content_type = Column(String, nullable=False, default="image/png")
     data = Column(LargeBinary, nullable=False)

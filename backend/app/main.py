@@ -149,6 +149,9 @@ def _ensure_columns() -> None:
                 conn.execute(text("ALTER TABLE clients ADD COLUMN deleted_at TIMESTAMP"))
             if "deleted_by" not in cols:
                 conn.execute(text("ALTER TABLE clients ADD COLUMN deleted_by VARCHAR"))
+    if "header_logos" in insp.get_table_names() and "ambito" not in {c["name"] for c in insp.get_columns("header_logos")}:
+        with engine.begin() as conn:
+            conn.execute(text("ALTER TABLE header_logos ADD COLUMN ambito VARCHAR NOT NULL DEFAULT ''"))
     if "users" in insp.get_table_names() and "tenant_id" not in {c["name"] for c in insp.get_columns("users")}:
         with engine.begin() as conn:
             conn.execute(text("ALTER TABLE users ADD COLUMN tenant_id VARCHAR"))

@@ -33,17 +33,19 @@ def _logo_out(row) -> dict:
     return {
         "id": row.id,
         "posicion": row.posicion,
+        "ambito": getattr(row, "ambito", "") or "",
         "nombre": row.nombre,
         "url": f"/api/logos/{row.id}/image",
     }
 
 
 @router.get("", response_model=list[schemas.HeaderLogoOut])
-def list_logos(posicion: Optional[str] = None, db: Session = Depends(get_db)):
+def list_logos(posicion: Optional[str] = None, ambito: Optional[str] = None, db: Session = Depends(get_db)):
     if posicion is not None and posicion not in POSICIONES:
         raise HTTPException(400, "Posición inválida (usa 'izq' o 'der').")
 
-    key = f"logos:{posicion or 'all'}"
+    ambito = (ambito or "").strip()[:60] or None
+    key = f"logos:{posicion or 'all'}:{ambito or '*'}"
     cached = cache.get_json(key)
     if cached is not None:
         return cached
@@ -53,9 +55,13 @@ def list_logos(posicion: Optional[str] = None, db: Session = Depends(get_db)):
         models.HeaderLogo.id,
         models.HeaderLogo.posicion,
         models.HeaderLogo.nombre,
+        models.HeaderLogo.ambito,
     )
     if posicion:
         q = q.filter(models.HeaderLogo.posicion == posicion)
+    if ambito:
+        # cada ventana ve solo sus logos; los antiguos (sin ámbito) quedan en el reporte fotográfico
+        q = q.filter(models.HeaderLogo.ambito.in_([ambito, ""]) if ambito == "fotografico" else models.HeaderLogo.ambito == ambito)
 
     rows = q.order_by(func.lower(models.HeaderLogo.nombre), models.HeaderLogo.created_at).all()
     out = [_logo_out(r) for r in rows]
@@ -68,6 +74,7 @@ def create_logo(
     file: UploadFile = File(...),
     nombre: str = Form(""),
     posicion: str = Form("izq"),
+    ambito: str = Form(""),
     db: Session = Depends(get_db),
 ):
     if posicion not in POSICIONES:
@@ -99,6 +106,7 @@ def create_logo(
 
     logo = models.HeaderLogo(
         posicion=posicion,
+        ambito=(ambito or "").strip()[:60],
         nombre=nombre[:80],
         content_type="image/png",
         data=data,

@@ -152,6 +152,7 @@ class PhotoReorderRequest(BaseModel):
 class HeaderLogoOut(BaseModel):
     id: str
     posicion: Literal["izq", "der"]
+    ambito: str = ""
     nombre: str
     url: str
 

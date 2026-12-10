@@ -345,7 +345,7 @@ function Inner({ type }: { type: CkType }) {
             <p className="text-xs text-slate-500">
               Cabecera del PDF: <span className="font-mono text-slate-700">{label}</span> · SOT: {s.sot} CID: {s.cid}
             </p>
-            <LogoPicker posicion="izq" label="Logo del CheckList (independiente del reporte fotográfico)" value={logo} onChange={setLogo} />
+            <LogoPicker posicion="izq" ambito="checklist" label="Logo del CheckList (independiente del reporte fotográfico)" value={logo} onChange={setLogo} />
           </div>
 
           <div className="card flex flex-wrap items-center gap-2">

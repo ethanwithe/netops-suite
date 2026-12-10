@@ -3,39 +3,16 @@ import LogoPicker from "./LogoPicker";
 import { apiErrorMessage } from "../api/client";
 import { NO_LOGO } from "../logo";
 import type { LogoSel } from "../logo";
-import { usePhotoWindows } from "../store/photoWindows";
+import { logoAmbito, usePhotoWindows } from "../store/photoWindows";
 import type { PhotoWindow, WindowInput } from "../store/photoWindows";
 
 const BASES = [
   { value: "fibra", label: "Copiar los ítems de Fibra convencional" },
   { value: "gpon_ont", label: "Copiar los ítems de GPON con ONT" },
   { value: "gpon_modulo", label: "Copiar los ítems de GPON con módulo" },
-  { value: "pj", label: "Copiar los ítems de RF Poder Judicial" },
+  { value: "pj", label: "Duplicar RF Poder Judicial (ventana completa)" },
   { value: "", label: "Empezar sin ítems (los agrego yo)" },
 ];
-
-/** Secciones y descripciones del RF Poder Judicial (lo que haya guardado en esta cuenta, o su diseño base). */
-function pjItems(): { categoria: string; nombre: string }[] {
-  let secs: { title?: string; cells?: { caption?: string }[] }[] = [];
-  try {
-    const raw = localStorage.getItem("netops.ui.v1.poderjudicial.form");
-    const v = raw ? JSON.parse(raw)?.v : null;
-    if (Array.isArray(v?.sections)) secs = v.sections;
-  } catch { /* sin datos guardados */ }
-  if (!secs.length) {
-    secs = [
-      { title: "Equipos y Materiales Instalados en la Sede", cells: [{}, {}] },
-      { title: "Instalación y Diseño en la Sede", cells: [{}, {}] },
-      { title: "Etiquetado las Conexiones de Patchcord de FO en la Sede", cells: [{}, {}] },
-    ];
-  }
-  const out: { categoria: string; nombre: string }[] = [];
-  secs.forEach((s, si) => {
-    const cat = (s.title || "").trim().toUpperCase() || `SECCIÓN ${si + 1}`;
-    (s.cells?.length ? s.cells : [{}]).forEach((c, ci) => out.push({ categoria: cat, nombre: (c.caption || "").trim() || `Foto ${ci + 1}` }));
-  });
-  return out;
-}
 
 const toSel = (v?: { id: string | null }): LogoSel => (v?.id ? { id: v.id, path: "", url: "" } : NO_LOGO);
 
@@ -61,15 +38,10 @@ export default function WindowEditor({ initial, onSave, onCancel, onDelete }: Pr
   const [base, setBase] = useState("fibra");
   const { list: windows } = usePhotoWindows();
   const others = windows.filter((w) => w.id !== initial?.id);
-  // Al elegir una ventana propia como modelo se copian también sus valores por defecto (campos y logos)
-  function pickBase(v: string) {
-    setBase(v);
-    const w = others.find((x) => x.id === v);
-    if (!w) return;
-    const k = w.config ?? {};
-    setProy(k.proy ?? ""); setCliente(k.cliente ?? ""); setSot(k.sot ?? ""); setCid(k.cid ?? ""); setContrata(k.contrata ?? "");
-    setLogoIzq(toSel(k.logoIzq)); setLogoDer(toSel(k.logoDer));
-  }
+  const isPj = initial?.config?.kind === "pj";
+  const [logoDe, setLogoDe] = useState<string>(initial ? initial.config?.logoDe ?? "fotografico" : "own");
+  const myScope = initial ? logoAmbito({ ...initial, config: { ...initial.config, logoDe } }) : "fotografico";
+  const pickBase = (v: string) => setBase(v);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -83,10 +55,9 @@ export default function WindowEditor({ initial, onSave, onCancel, onDelete }: Pr
     try {
       await onSave({
         nombre: nombre.trim(),
-        config: { proy, cliente, sot, cid, contrata, logoIzq: { id: logoIzq.id }, logoDer: { id: logoDer.id } },
+        config: { proy, cliente, sot, cid, contrata, logoIzq: { id: logoIzq.id }, logoDer: { id: logoDer.id }, logoDe, ...(!initial && base === "pj" ? { kind: "pj" as const } : {}) },
         copiar_de: initial ? undefined : base === "pj" ? "" : base,
         desde: initial ? undefined : base,
-        items: !initial && base === "pj" ? pjItems() : undefined,
       });
     } catch (e) {
       setError(apiErrorMessage(e, "No se pudo guardar la ventana."));
@@ -110,7 +81,7 @@ export default function WindowEditor({ initial, onSave, onCancel, onDelete }: Pr
         {!initial && <p className="text-xs text-slate-500">Elige de cuál copiar: se copia tal cual (ítems, opciones, formato, campos y logos). Después la puedes ajustar dentro de la ventana.</p>}
         {field("Nombre de la ventana", nombre, setNombre)}
 
-        {initial && (
+        {initial && !isPj && (
           <>
         <p className="text-xs text-slate-500">
           Lo que escribas en los campos se pondrá solo cada vez que empieces un reporte en esta ventana; después
@@ -125,11 +96,22 @@ export default function WindowEditor({ initial, onSave, onCancel, onDelete }: Pr
           {field("CONTRATA (por defecto)", contrata, setContrata, "sm:col-span-2")}
         </div>
 
-        <LogoPicker posicion="izq" label="Logo izquierda (por defecto)" value={logoIzq} onChange={setLogoIzq} />
-        <LogoPicker posicion="der" label="Logo derecha (por defecto)" value={logoDer} onChange={setLogoDer} />
+        <LogoPicker posicion="izq" ambito={myScope} label="Logo izquierda (por defecto)" value={logoIzq} onChange={setLogoIzq} />
+        <LogoPicker posicion="der" ambito={myScope} label="Logo derecha (por defecto)" value={logoDer} onChange={setLogoDer} />
 
           </>
         )}
+
+        <label className="block text-sm">
+          <span className="mb-1 block text-xs font-medium text-slate-500">Logos de esta ventana</span>
+          <select className="input w-full" value={logoDe} onChange={(e) => setLogoDe(e.target.value)}>
+            <option value="own">Independientes (solo se ven en esta ventana)</option>
+            <option value="fotografico">Los del Reporte fotográfico</option>
+            <option value="pj">Los de RF Poder Judicial</option>
+            <option value="checklist">Los del CheckList</option>
+            {others.map((w) => (<option key={w.id} value={logoAmbito(w)}>Los de la ventana «{w.nombre}»</option>))}
+          </select>
+        </label>
 
         {!initial && (
           <label className="block text-sm">

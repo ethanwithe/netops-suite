@@ -74,3 +74,25 @@ def test_ventana_copia_sus_valores_por_defecto(client):
     src = client.post("/api/photos/windows", json={"nombre": "Con datos", "config": {"proy": "PX", "contrata": "ACME"}, "copiar_de": "fibra"}).json()["id"]
     new = client.post("/api/photos/windows", json={"nombre": "Simple", "config": {}, "copiar_de": src}).json()
     assert new["config"]["proy"] == "PX" and new["config"]["contrata"] == "ACME"
+
+
+def test_logos_por_ambito_y_ventana_independiente(client):
+    png = __import__("base64").b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")
+    a = client.post("/api/logos", files={"file": ("a.png", png)}, data={"nombre": "Solo checklist", "posicion": "izq", "ambito": "checklist"}).json()
+    b = client.post("/api/logos", files={"file": ("b.png", png)}, data={"nombre": "Solo PJ", "posicion": "izq", "ambito": "pj"}).json()
+    ck = {l["nombre"] for l in client.get("/api/logos", params={"posicion": "izq", "ambito": "checklist"}).json()}
+    pj = {l["nombre"] for l in client.get("/api/logos", params={"posicion": "izq", "ambito": "pj"}).json()}
+    fo = {l["nombre"] for l in client.get("/api/logos", params={"posicion": "izq", "ambito": "fotografico"}).json()}
+    assert "Solo checklist" in ck and "Solo PJ" not in ck
+    assert "Solo PJ" in pj and "Solo checklist" not in pj
+    assert not ({"Solo checklist", "Solo PJ"} & fo)
+    assert a["ambito"] == "checklist" and b["ambito"] == "pj"
+    # ventana nueva con logos independientes: se duplican en su propio ámbito
+    w = client.post("/api/photos/windows", json={"nombre": "Con logo", "config": {"logoIzq": {"id": a["id"]}, "logoDe": "own"}, "copiar_de": ""}).json()
+    mine = client.get("/api/logos", params={"posicion": "izq", "ambito": f"win:{w['id']}"}).json()
+    assert len(mine) == 1 and mine[0]["id"] != a["id"] and w["config"]["logoIzq"]["id"] == mine[0]["id"]
+    # ventana duplicada de Poder Judicial
+    pjw = client.post("/api/photos/windows", json={"nombre": "PJ copia", "config": {"kind": "pj"}, "copiar_de": ""}).json()
+    assert pjw["config"]["kind"] == "pj"
+    up = client.put(f"/api/photos/windows/{pjw['id']}", json={"nombre": "PJ copia 2", "config": {}}).json()
+    assert up["config"]["kind"] == "pj" and up["config"]["logoDe"] == "own"

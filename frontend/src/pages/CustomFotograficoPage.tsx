@@ -4,7 +4,8 @@ import FotograficoPage from "./FotograficoPage";
 import WindowEditor from "../components/WindowEditor";
 import Spinner from "../components/Spinner";
 import { registerWindowDefaults } from "../store/photoReportStore";
-import { deleteWindow, updateWindow, usePhotoWindows } from "../store/photoWindows";
+import { deleteWindow, logoAmbito, updateWindow, usePhotoWindows } from "../store/photoWindows";
+import PoderJudicialPage from "./PoderJudicialPage";
 
 /** Ventana de reporte creada por el usuario: misma pantalla que las demás, con su nombre y valores por defecto. */
 export default function CustomFotograficoPage() {
@@ -22,12 +23,16 @@ export default function CustomFotograficoPage() {
 
   return (
     <>
-      <FotograficoPage
-        key={win.id}
-        tipo={win.id}
-        nombre={win.nombre}
-        onConfigure={() => setEditing(true)}
-      />
+      {win.config?.kind === "pj" ? (
+        <PoderJudicialPage key={win.id} winId={win.id} nombre={win.nombre} logoScope={logoAmbito(win)} onConfigure={() => setEditing(true)} />
+      ) : (
+        <FotograficoPage
+          key={win.id}
+          tipo={win.id}
+          nombre={win.nombre}
+          onConfigure={() => setEditing(true)}
+        />
+      )}
       {editing && (
         <WindowEditor
           initial={win}

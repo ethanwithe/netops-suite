@@ -603,7 +603,7 @@ def _pull(db, h: httpx.Client, user: models.User, cfg: dict) -> int:
             if not cursor:
                 break
         cursors[ent] = new_since
-        save_cfg(cfg)
+        _save_key(cfg, "cursors", cursors)      # solo esta clave: pausar durante la descarga no se pisa
     return changed
 
 
@@ -751,7 +751,7 @@ def _pull_reference(db, h: httpx.Client, user: models.User, cfg: dict) -> None:
                     if t in reference_sync.PUSHABLE and (t != "app_settings" or user.role == "superadmin"):
                         rb[t] = reference_sync.local_state(db, t, user)     # lo recién bajado coincide con la nube: nuevo punto de partida
             have.update(done)
-            save_cfg(cfg)
+            _save_key(cfg, "ref", have)
     except (Offline, NeedLogin):
         raise
     except Exception:  # noqa: BLE001
