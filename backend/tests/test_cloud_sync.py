@@ -338,6 +338,21 @@ def test_admin_ve_en_el_escritorio_los_clientes_de_todos(world):
     assert "ZZ900" not in mios                      # no se vuelve «mío»: no suma puntos al administrador
     lista = local.c.get("/api/drive/list").json()
     assert lista["total_clients"] >= 1
+    # cada cliente figura a nombre de quien lo hizo, no del administrador
+    assert all(p["username"] != "superadmin" for p in todos["ZZ900"]["participants"]), todos["ZZ900"]["participants"]
+    assert todos["ZZ900"]["owner_name"] != "superadmin"
+    # versión anterior: el cliente figuraba a nombre del administrador. «Reparar» lo deja en su lugar sin tocar nada más.
+    import sqlite3
+    cx = sqlite3.connect(os.path.join(world["local_dir"], "netops.db"))
+    me = cx.execute("select id from users where username='superadmin'").fetchone()[0]
+    cid = todos["ZZ900"]["id"]
+    cx.execute("insert or ignore into client_shares (client_id, user_id, added_at) values (?,?,datetime('now'))", (cid, me))
+    cx.commit()
+    cx.close()
+    assert "ZZ900" in {c["sot"] for c in local.c.get("/api/clients").json()}
+    assert local.c.post("/api/cloud/repair").status_code == 200
+    local.sync()
+    assert "ZZ900" not in {c["sot"] for c in local.c.get("/api/clients").json()}
 
 
 def test_interruptor(world):

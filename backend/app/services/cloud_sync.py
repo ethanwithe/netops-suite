@@ -329,6 +329,10 @@ def _download_photos(h: httpx.Client, names: list[str]) -> None:
 def _share_with(db, client_id: str, user_ids: list, tenant_id=None) -> None:
     """Participantes reales del cliente (administrador que ve la contrata completa). Si la cuenta aún no está en este equipo se
     deja una copia vacía e inactiva: la sincronización de usuarios la completa después."""
+    for old in db.query(models.ClientShare).filter(models.ClientShare.client_id == client_id).all():
+        if old.user_id not in user_ids:
+            db.delete(old)                     # la nube manda: quien no participa allá no figura aquí (antes todo salía a nombre del administrador)
+    db.flush()
     for uid in user_ids:
         if not db.get(models.User, uid):
             db.add(models.User(id=uid, username=f"nube-{str(uid)[:8]}", password_hash="!", role="user", active=False, tenant_id=tenant_id))
@@ -355,6 +359,8 @@ def _apply_remote(db, user: models.User, item: dict):
             ca.add_participant(db, eid, user.id)
         else:
             _share_with(db, eid, parts, getattr(user, "tenant_id", None))
+            if item.get("owner_id"):
+                row.owner_id = item["owner_id"]
         row.sot, row.nombre, row.fecha = d.get("sot", ""), d.get("nombre", ""), d.get("fecha", "")
         row.cid, row.proy, row.contrata = d.get("cid", ""), d.get("proy", ""), d.get("contrata", "")
         row.datos = d.get("datos") or {}
@@ -582,6 +588,11 @@ def _push(db, h: httpx.Client, user: models.User, cfg: dict) -> tuple[int, int]:
 def _pull(db, h: httpx.Client, user: models.User, cfg: dict) -> int:
     changed = 0
     cursors = cfg.setdefault("cursors", {})
+    if user.role in ("admin", "superadmin") and cfg.get("share_v") != 2:
+        for k in ("client", "workspace"):
+            cursors.pop(k, None)                # una sola vez: se vuelven a recibir los clientes para dejar cada participante en su lugar
+        _save_key(cfg, "cursors", cursors)
+        _save_key(cfg, "share_v", 2)
     for ent in ORDER:
         since, cursor, new_since = cursors.get(ent, ""), "", ""
         while True:
@@ -771,6 +782,11 @@ def _pull_item(db, h: httpx.Client, user: models.User, it: dict) -> int:
     else:
         mine = user.id in (it.get("participants") or [user.id])      # de los clientes de otros solo se baja lo escrito, no archivos
     if t and t.remote_version == it["version"]:
+        if it.get("participants") is not None and db.get(models.Client, eid) is not None:
+            _share_with(db, eid, it["participants"], getattr(user, "tenant_id", None))     # corrige quién participa aunque el cliente no haya cambiado
+            if it.get("owner_id"):      # sin pasar por el ORM: no cuenta como cambio del cliente (no sube su versión)
+                db.query(models.Client).filter(models.Client.id == eid).update({"owner_id": it["owner_id"]}, synchronize_session=False)
+            db.commit()
         if mine:
             _download_photos(h, photo_names(it.get("data")))
             _download_outputs(h, output_names(it.get("data")))
