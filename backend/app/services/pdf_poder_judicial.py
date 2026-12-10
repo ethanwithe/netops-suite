@@ -241,10 +241,31 @@ def _location_table(data, S, warnings):
     return t
 
 
+ROW_MAX_H = 304          # alto máximo de una fila (texto + foto) para que entren 2 filas = 4 fotos por hoja
+CAPTION_FONTS = (11.5, 10.5, 9.5, 8.5, 8)
+
+
+def _caption_style(S, size):
+    return ParagraphStyle(f"caption_{size}", parent=S["caption"], fontSize=size, leading=size * 1.2)
+
+
+def _fit_row(texts, col_w, S):
+    """(estilo, alto del texto, alto de la foto) para una fila de 2 celdas: con mucho texto se achica la letra (hasta 8 pt)
+    y, si aun así no cabe, la foto; así siempre entran 2 filas (4 fotos) por hoja."""
+    avail = col_w - 10
+    for size in CAPTION_FONTS:
+        st = _caption_style(S, size)
+        cap_h = max([Paragraph(_text(t), st).wrap(avail, 10000)[1] for t in texts] or [0])
+        if cap_h <= 66:
+            return st, cap_h, min(PHOTO_ROW_H, ROW_MAX_H - cap_h - 12)
+    return st, cap_h, max(150, ROW_MAX_H - cap_h - 12)
+
+
 def _section_table(section, S, warnings):
-    """Encabezado centrado + celdas en 2 columnas (texto arriba, fotos abajo)."""
+    """Encabezado centrado + celdas en 2 columnas (texto arriba, fotos abajo). Entre celdas puede haber subtítulos
+    sueltos (kind="title") que ocupan todo el ancho. Con mucho texto se reducen letra y foto para dejar 4 fotos por hoja."""
     col_w = BODY_W / 2
-    cells = list(section.get("cells") or [])
+    items = list(section.get("cells") or [])
 
     rows = [[Paragraph(f"<b>{_text(section.get('title'))}</b>", S["cell_head"]), ""]]
     row_heights = [None]
@@ -256,35 +277,63 @@ def _section_table(section, S, warnings):
         ("BOTTOMPADDING", (0, 0), (-1, 0), HEADER_PAD),
     ]
 
-    for i in range(0, len(cells), 2):
-        pair = cells[i:i + 2]
-        caption_row, photo_row = [], []
+    # tramos de celdas separados por subtítulos
+    runs: list = []
+    for it in items:
+        if (it.get("kind") or "cell") == "title":
+            runs.append(("title", it))
+        elif runs and runs[-1][0] == "cells":
+            runs[-1][1].append(it)
+        else:
+            runs.append(("cells", [it]))
 
-        for cell in pair:
-            caption_row.append(Paragraph(_text(cell.get("caption")), S["caption"]))
-            photo_row.append(ImageStack(_images(cell.get("images"), warnings), col_w, PHOTO_ROW_H))
-
-        while len(caption_row) < 2:          # celda vacía si la cantidad es impar
-            caption_row.append("")
-            photo_row.append("")
-
+    pending_title = None
+    for kind, val in runs:
+        if kind == "title":
+            if pending_title is not None:        # dos subtítulos seguidos: el primero se dibuja solo
+                r = len(rows)
+                rows.append([Paragraph(f"<b>{_text(pending_title.get('caption'))}</b>", S["cell_head"]), ""])
+                row_heights.append(None)
+                style += [("SPAN", (0, r), (1, r)), ("TOPPADDING", (0, r), (-1, r), 4), ("BOTTOMPADDING", (0, r), (-1, r), 4)]
+            pending_title = val
+            continue
+        for i in range(0, len(val), 2):
+            pair = val[i:i + 2]
+            st, cap_h, photo_h = _fit_row([c.get("caption") for c in pair], col_w, S)
+            r0 = len(rows)
+            if pending_title is not None:
+                rows.append([Paragraph(f"<b>{_text(pending_title.get('caption'))}</b>", S["cell_head"]), ""])
+                row_heights.append(None)
+                style += [("SPAN", (0, r0), (1, r0)), ("TOPPADDING", (0, r0), (-1, r0), 4), ("BOTTOMPADDING", (0, r0), (-1, r0), 4)]
+                pending_title = None
+            caption_row, photo_row = [], []
+            for cell in pair:
+                caption_row.append(Paragraph(_text(cell.get("caption")), st))
+                photo_row.append(ImageStack(_images(cell.get("images"), warnings), col_w, photo_h))
+            while len(caption_row) < 2:          # celda vacía si la cantidad es impar
+                caption_row.append("")
+                photo_row.append("")
+            r = len(rows)
+            rows.append(caption_row)
+            rows.append(photo_row)
+            row_heights += [None, photo_h]
+            style += [
+                ("LEFTPADDING", (0, r), (-1, r), 5),
+                ("RIGHTPADDING", (0, r), (-1, r), 5),
+                ("TOPPADDING", (0, r), (-1, r), 4),
+                ("BOTTOMPADDING", (0, r), (-1, r), 8),
+                ("LEFTPADDING", (0, r + 1), (-1, r + 1), 0),
+                ("RIGHTPADDING", (0, r + 1), (-1, r + 1), 0),
+                ("TOPPADDING", (0, r + 1), (-1, r + 1), 0),
+                ("BOTTOMPADDING", (0, r + 1), (-1, r + 1), 0),
+                # el subtítulo, el texto y su foto nunca se separan en páginas distintas
+                ("NOSPLIT", (0, r0), (-1, r + 1)),
+            ]
+    if pending_title is not None:                 # subtítulo al final, sin celdas después
         r = len(rows)
-        rows.append(caption_row)
-        rows.append(photo_row)
-        row_heights += [None, PHOTO_ROW_H]
-
-        style += [
-            ("LEFTPADDING", (0, r), (-1, r), 5),
-            ("RIGHTPADDING", (0, r), (-1, r), 5),
-            ("TOPPADDING", (0, r), (-1, r), 4),
-            ("BOTTOMPADDING", (0, r), (-1, r), 8),
-            ("LEFTPADDING", (0, r + 1), (-1, r + 1), 0),
-            ("RIGHTPADDING", (0, r + 1), (-1, r + 1), 0),
-            ("TOPPADDING", (0, r + 1), (-1, r + 1), 0),
-            ("BOTTOMPADDING", (0, r + 1), (-1, r + 1), 0),
-            # el texto y su foto nunca se separan en páginas distintas
-            ("NOSPLIT", (0, r), (-1, r + 1)),
-        ]
+        rows.append([Paragraph(f"<b>{_text(pending_title.get('caption'))}</b>", S["cell_head"]), ""])
+        row_heights.append(None)
+        style += [("SPAN", (0, r), (1, r)), ("TOPPADDING", (0, r), (-1, r), 4), ("BOTTOMPADDING", (0, r), (-1, r), 4)]
 
     t = Table(rows, colWidths=[col_w, col_w], rowHeights=row_heights, repeatRows=1)
     t.setStyle(TableStyle(style))

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import NameTemplateButton from "../components/NameTemplateButton";
 import { useNavigate } from "react-router-dom";
 import { api, apiErrorMessage } from "../api/client";
@@ -15,10 +15,13 @@ import { NO_LOGO, logoPayload } from "../logo";
 import type { LogoSel } from "../logo";
 import { usePersistentState } from "../store/persistentState";
 import { useWorkspace } from "../store/workspaces";
+import ClientPicker from "../components/ClientPicker";
+import { syncClient, toISODate } from "../store/clients";
 import WorkspaceBar from "../components/WorkspaceBar";
 
 interface Img { path: string; url: string }
-interface Cell { id: string; caption: string; images: Img[] }
+/** kind "title" = subtítulo suelto entre celdas (el texto va en caption). */
+interface Cell { id: string; caption: string; images: Img[]; kind?: "cell" | "title" }
 interface Section { id: string; title: string; cells: Cell[] }
 interface Change { version: string; fecha: string; modificacion: string }
 
@@ -42,6 +45,7 @@ type Result = { url: string; filename: string; pages: number; warnings: string[]
 
 const uid = () => Math.random().toString(36).slice(2, 10);
 const newCell = (): Cell => ({ id: uid(), caption: "", images: [] });
+const newTitle = (): Cell => ({ id: uid(), caption: "", images: [], kind: "title" });
 const newSection = (title = ""): Section => ({ id: uid(), title, cells: [newCell(), newCell()] });
 
 const INITIAL: Form = {
@@ -131,6 +135,37 @@ export default function PoderJudicialPage({ winId, nombre, logoScope = "pj", onC
   const patchCell = (sid: string, cid: string, fn: (c: Cell) => Cell) =>
     patchSection(sid, (s) => ({ ...s, cells: s.cells.map((c) => (c.id === cid ? fn(c) : c)) }));
 
+  // Reordenar celdas y subtítulos de una sección: arrastrando (☰) o con las flechas
+  const drag = useRef<{ sid: string; cid: string } | null>(null);
+  const [over, setOver] = useState<string | null>(null);
+  const moveCell = (sid: string, cid: string, to: number) =>
+    patchSection(sid, (s) => {
+      const from = s.cells.findIndex((c) => c.id === cid);
+      if (from < 0 || to < 0 || to >= s.cells.length || from === to) return s;
+      const cells = [...s.cells];
+      const [it] = cells.splice(from, 1);
+      cells.splice(to, 0, it);
+      return { ...s, cells };
+    });
+  const dropOn = (sid: string, targetId: string) => {
+    const d = drag.current;
+    drag.current = null;
+    setOver(null);
+    if (!d || d.sid !== sid || d.cid === targetId) return;
+    const s = f.sections.find((x) => x.id === sid);
+    const idx = s?.cells.findIndex((c) => c.id === targetId) ?? -1;
+    if (idx >= 0) moveCell(sid, d.cid, idx);
+  };
+
+  /** Cliente guardado: se parte de una hoja limpia con su SOT y sede (si ya tenía trabajo guardado, se trae solo). */
+  async function pickClient(c: { sot: string; nombre: string }) {
+    if (!(await ws.confirmReplace())) return;
+    ws.open(c.sot);
+    setF({ ...INITIAL, sot: c.sot, sede: c.nombre });
+    setResult(null);
+    setError(null);
+  }
+
   async function generate() {
     if (generating) return;
     setGenerating(true);
@@ -153,7 +188,7 @@ export default function PoderJudicialPage({ winId, nombre, logoScope = "pj", onC
         project: { kind: "pj", state: f },
         sections: f.sections.map((s) => ({
           title: s.title,
-          cells: s.cells.map((c) => ({ caption: c.caption, images: c.images.map((i) => i.path) })),
+          cells: s.cells.map((c) => ({ kind: c.kind === "title" ? "title" : "cell", caption: c.caption, images: c.images.map((i) => i.path) })),
         })),
         conclusiones_intro: f.intro,
         conclusiones: f.conclusiones.filter((c) => c.trim()),
@@ -165,6 +200,10 @@ export default function PoderJudicialPage({ winId, nombre, logoScope = "pj", onC
         pages: data.pages ?? 0,
         warnings: Array.isArray(data.warnings) ? data.warnings : [],
       });
+      // Queda en la carpeta del cliente (Archivos), igual que el reporte fotográfico
+      if (f.sot.trim()) {
+        void syncClient({ sot: f.sot, nombre: f.sede, reporte: { tipo: "fotografico", nombre: nombre ?? "RF Poder Judicial", filename: data.filename, url: data.url } }).catch(() => {});
+      }
     } catch (e) {
       setError(apiErrorMessage(e, "No se pudo generar el PDF."));
     } finally {
@@ -181,6 +220,10 @@ export default function PoderJudicialPage({ winId, nombre, logoScope = "pj", onC
       </div>
 
       <WorkspaceBar ws={ws} />
+      <div className="flex flex-wrap items-center gap-2">
+        <ClientPicker onPick={(c) => void pickClient(c)} />
+        <span className="text-xs text-slate-500">Elige un cliente guardado para traer su SOT, su sede y lo que ya tenía avanzado.</span>
+      </div>
 
       <div className="card">
         <ImportPdfButton onLoaded={openPdf} />
@@ -240,8 +283,34 @@ export default function PoderJudicialPage({ winId, nombre, logoScope = "pj", onC
             <button className="btn-secondary" onClick={() => set("sections", f.sections.filter((x) => x.id !== s.id))}>Quitar sección</button>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            {s.cells.map((c) => (
-              <div key={c.id} className="rounded-lg border border-slate-200 p-3 space-y-2">
+            {s.cells.map((c, ci) => {
+              const handle = (
+                <span className="flex flex-none items-center gap-1 text-slate-400">
+                  <span draggable title="Arrastra para mover" aria-label="Arrastrar" className="cursor-grab select-none px-1 text-base leading-none"
+                    onDragStart={(e) => { drag.current = { sid: s.id, cid: c.id }; e.dataTransfer.effectAllowed = "move"; try { e.dataTransfer.setData("text/plain", c.id); } catch { /* ok */ } }}
+                    onDragEnd={() => { drag.current = null; setOver(null); }}>⠿</span>
+                  <button type="button" className="px-1 hover:text-slate-800 disabled:opacity-30" disabled={ci === 0} aria-label="Subir" title="Subir" onClick={() => moveCell(s.id, c.id, ci - 1)}>▲</button>
+                  <button type="button" className="px-1 hover:text-slate-800 disabled:opacity-30" disabled={ci === s.cells.length - 1} aria-label="Bajar" title="Bajar" onClick={() => moveCell(s.id, c.id, ci + 1)}>▼</button>
+                </span>
+              );
+              const dnd = {
+                onDragOver: (e: React.DragEvent) => { if (drag.current?.sid === s.id) { e.preventDefault(); setOver(c.id); } },
+                onDrop: (e: React.DragEvent) => { e.preventDefault(); dropOn(s.id, c.id); },
+              };
+              const ring = over === c.id ? "ring-2 ring-brand-500" : "";
+              if (c.kind === "title") {
+                return (
+                  <div key={c.id} {...dnd} className={`sm:col-span-2 flex items-center gap-2 rounded-lg border border-dashed border-brand-300 bg-brand-50/40 p-2 ${ring}`}>
+                    {handle}
+                    <input className="input flex-1 text-center font-semibold" placeholder="Título (se mueve donde lo arrastres)" value={c.caption}
+                      onChange={(e) => patchCell(s.id, c.id, (x) => ({ ...x, caption: e.target.value }))} />
+                    <button className="text-xs text-red-600" onClick={() => patchSection(s.id, (x) => ({ ...x, cells: x.cells.filter((y) => y.id !== c.id) }))}>Quitar título</button>
+                  </div>
+                );
+              }
+              return (
+              <div key={c.id} {...dnd} className={`rounded-lg border border-slate-200 p-3 space-y-2 ${ring}`}>
+                <div className="flex items-center justify-between">{handle}<span className="text-[11px] text-slate-400">Celda {s.cells.slice(0, ci + 1).filter((y) => y.kind !== "title").length}</span></div>
                 <textarea className="input" rows={2} placeholder="Texto sobre la foto" value={c.caption}
                   onChange={(e) => patchCell(s.id, c.id, (x) => ({ ...x, caption: e.target.value }))} />
                 <div className="flex flex-wrap gap-2">
@@ -263,9 +332,13 @@ export default function PoderJudicialPage({ winId, nombre, logoScope = "pj", onC
                     onClick={() => patchSection(s.id, (x) => ({ ...x, cells: x.cells.filter((y) => y.id !== c.id) }))}>Quitar celda</button>
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
-          <button className="btn-secondary text-xs" onClick={() => patchSection(s.id, (x) => ({ ...x, cells: [...x.cells, newCell()] }))}>+ Agregar celda</button>
+          <div className="flex flex-wrap gap-2">
+            <button className="btn-secondary text-xs" onClick={() => patchSection(s.id, (x) => ({ ...x, cells: [...x.cells, newCell()] }))}>+ Agregar celda</button>
+            <button className="btn-secondary text-xs" onClick={() => patchSection(s.id, (x) => ({ ...x, cells: [...x.cells, newTitle()] }))}>+ Agregar título</button>
+          </div>
         </div>
       ))}
       <button className="btn-secondary" onClick={() => set("sections", [...f.sections, newSection()])}>+ Agregar sección</button>

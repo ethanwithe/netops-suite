@@ -10,6 +10,7 @@ import re
 import unicodedata
 from typing import Dict, List, Optional, Tuple
 
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from app import models
@@ -94,7 +95,7 @@ def photo_files(db: Session, c: models.Client, trashed: bool = False) -> List[di
     """Fotos de la carpeta: salen de las ventanas de fotos del cliente, ordenadas como en el ZIP de evidencia
     (Fotos > FOTOS_LADO_… > Originales), con nombres cortos unidos con guion bajo."""
     from app.services.zip_plans import short_name
-    rows = db.query(models.UserWorkspace).filter(models.UserWorkspace.client_id == c.id, models.UserWorkspace.key.like("foto:%")).all()
+    rows = db.query(models.UserWorkspace).filter(models.UserWorkspace.client_id == c.id, or_(models.UserWorkspace.key.like("foto:%"), models.UserWorkspace.key == "pj", models.UserWorkspace.key.like("pj:%"))).all()
     out, seen, used = [], set(), set()
     for w in rows:
         st = w.state if isinstance(w.state, dict) else {}

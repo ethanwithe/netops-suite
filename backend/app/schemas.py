@@ -223,6 +223,7 @@ class UploadOut(BaseModel):
 # ---------------- Informe de diseño Poder Judicial ----------------
 
 class PJCell(BaseModel):
+    kind: str = "cell"              # "cell" = texto + fotos · "title" = subtítulo suelto entre celdas (texto en caption)
     caption: str = ""
     images: List[str] = []          # rutas subidas (image_path)
 

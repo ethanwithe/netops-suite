@@ -15,6 +15,7 @@ from urllib.parse import quote, unquote
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 from starlette.background import BackgroundTask
 
@@ -368,7 +369,7 @@ class FilesIn(BaseModel):
 
 
 def _photo_rows(db: Session, c: models.Client):
-    return db.query(models.UserWorkspace).filter(models.UserWorkspace.client_id == c.id, models.UserWorkspace.key.like("foto:%")).all()
+    return db.query(models.UserWorkspace).filter(models.UserWorkspace.client_id == c.id, or_(models.UserWorkspace.key.like("foto:%"), models.UserWorkspace.key == "pj", models.UserWorkspace.key.like("pj:%"))).all()
 
 
 def _set_photos(db: Session, actor: models.User, c: models.Client, names: set, mode: str) -> int:

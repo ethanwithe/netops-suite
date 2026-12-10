@@ -111,7 +111,7 @@ export default function DrivePage() {
   const last = data?.crumbs[data.crumbs.length - 1];
   const isClientLevel = data?.level === "c";
   const images = useMemo(() => (data?.files || []).filter(isImg), [data]);
-  const grid = { gridTemplateColumns: `repeat(auto-fill, minmax(${px}px, 1fr))` };
+  const grid = { gridTemplateColumns: `repeat(auto-fill, minmax(min(${px}px, 100%), 1fr))` };
 
   return (
     <div className="space-y-2">
@@ -173,10 +173,10 @@ export default function DrivePage() {
       {data && data.folders.length > 0 && (
         <div className={view === "icons" ? "grid gap-2" : "space-y-1"} style={view === "icons" ? grid : undefined}>
           {data.folders.map((f) => (
-            <div key={f.path} className={`card relative !p-0 ${view === "icons" ? "" : "flex items-center"}`}>
-              <button className={`flex min-w-0 flex-1 items-center gap-2 p-2 text-left ${view === "icons" ? "flex-col text-center" : ""}`} onClick={() => setPath(f.path)}>
+            <div key={f.path} className={`card relative !p-0 ${view === "icons" ? "min-w-0 overflow-hidden" : "flex items-center"}`}>
+              <button className={`flex min-w-0 flex-1 items-center gap-2 p-2 text-left ${view === "icons" ? "w-full flex-col text-center" : ""}`} onClick={() => setPath(f.path)}>
                 <span className="flex flex-none items-center justify-center"><FolderGlyph size={view === "icons" ? Math.round(px * 0.5) : 26} kind={f.group === "papelera" ? "papelera" : f.group?.startsWith("fotos") ? "fotos" : f.group === "escaneos" ? "escaneos" : "folder"} /></span>
-                <span className="min-w-0 max-w-full"><span className="block truncate text-sm font-medium">{f.name}</span><span className="block text-[11px] text-slate-500">{f.count} {f.unit}</span></span>
+                <span className="min-w-0 max-w-full"><span className={view === "icons" ? "block w-full text-xs font-medium leading-tight [overflow-wrap:anywhere] line-clamp-3" : "block truncate text-sm font-medium"} title={f.name}>{f.name}</span><span className="block text-[11px] text-slate-500">{f.count} {f.unit}</span></span>
               </button>
               <button className={`px-2 py-1 text-slate-500 hover:text-slate-900 ${view === "icons" ? "absolute right-0 top-0" : ""}`} aria-label="Acciones" onClick={(e) => { e.stopPropagation(); setMenu(menu === f.path ? null : f.path); }}>⋯</button>
               {menu === f.path && (
@@ -200,12 +200,12 @@ export default function DrivePage() {
           {view === "icons" ? (
             <div className="grid gap-2" style={grid}>
               {data.files.map((f) => (
-                <div key={f.name + f.kind + f.url} className="card relative !p-1.5">
+                <div key={f.name + f.kind + f.url} className="card relative min-w-0 overflow-hidden !p-1.5">
                   <button className="block w-full" onClick={() => (selMode ? toggle(f) : setOpen(f))} title={dname(f)}>
                     <span className="flex items-center justify-center overflow-hidden rounded bg-slate-100" style={{ height: px * 0.78 }}>
                       {isImg(f) ? <img src={inl(f)} alt={f.name} loading="lazy" className="h-full w-full object-cover" /> : icon(f, Math.round(px * 0.5))}
                     </span>
-                    <span className="mt-1 block truncate text-xs">{shown(f)}</span>
+                    <span className="mt-1 block w-full text-xs leading-tight [overflow-wrap:anywhere] line-clamp-2">{shown(f)}</span>
                     <span className="block text-[10px] text-slate-400">{KIND[f.kind] || f.kind}{f.older_count ? ` · +${f.older_count} ant.` : ""}</span>
                   </button>
                   {selMode && f.kind !== "datos" && <input type="checkbox" aria-label="Elegir" checked={sel.has(f.name)} onChange={() => toggle(f)} className="absolute left-2 top-2 z-10 h-5 w-5" />}
