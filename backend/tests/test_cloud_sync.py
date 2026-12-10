@@ -317,6 +317,29 @@ def test_cambios_de_catalogos_suben(world):
     assert cloud.c.get("/api/designs/rf/fibra").json()["base"] is None
 
 
+def test_admin_ve_en_el_escritorio_los_clientes_de_todos(world):
+    """El superadmin/admin ve en el escritorio los clientes de los demás usuarios de su contrata (como en la web)."""
+    cloud, local = Api(world["cloud"]), Api(world["local"])
+    cloud.use_token()
+    local.use_token()
+    r = cloud.c.post("/api/admin/users", json={"username": "tecnico10", "password": "Clave12345", "role": "user", "full_name": "Técnico Diez"})
+    assert r.status_code == 200, r.text
+    tec = Api(world["cloud"])
+    lr = tec.c.post("/api/auth/login", json={"username": "tecnico10", "password": "Clave12345"})
+    assert lr.status_code == 200, lr.text
+    tec.c.headers["Authorization"] = "Bearer " + lr.json()["token"]
+    r = tec.c.post("/api/clients", json={"sot": "ZZ900", "nombre": "Cliente del técnico", "fecha": "2026-11-05"})
+    assert r.status_code == 200, r.text
+    local.sync()
+    todos = {c["sot"]: c for c in local.c.get("/api/admin/clients").json()}
+    assert "ZZ900" in todos, list(todos)
+    assert [p["username"] for p in todos["ZZ900"]["participants"]] and todos["ZZ900"]["mine"] is False
+    mios = {c["sot"] for c in local.c.get("/api/clients").json()}
+    assert "ZZ900" not in mios                      # no se vuelve «mío»: no suma puntos al administrador
+    lista = local.c.get("/api/drive/list").json()
+    assert lista["total_clients"] >= 1
+
+
 def test_interruptor(world):
     """El interruptor de la barra pausa y reanuda la sincronización automática."""
     local = Api(world["local"])
