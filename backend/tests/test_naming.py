@@ -68,3 +68,9 @@ def test_ventana_copia_otra_ventana_y_su_diseno(client):
     b = {(i["categoria"], i["nombre"]) for i in client.get("/api/photos/items", params={"tipo": new}).json()}
     assert a and a == b
     assert client.get(f"/api/designs/rf/{new}").json()["base"]["sections"][0]["cells"][0]["descripcion"] == "Foto A"
+
+
+def test_ventana_copia_sus_valores_por_defecto(client):
+    src = client.post("/api/photos/windows", json={"nombre": "Con datos", "config": {"proy": "PX", "contrata": "ACME"}, "copiar_de": "fibra"}).json()["id"]
+    new = client.post("/api/photos/windows", json={"nombre": "Simple", "config": {}, "copiar_de": src}).json()
+    assert new["config"]["proy"] == "PX" and new["config"]["contrata"] == "ACME"
