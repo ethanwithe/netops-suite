@@ -1,4 +1,6 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import { FileGlyph, FolderGlyph } from "../components/DriveIcons";
+import type { FileKind } from "../components/DriveIcons";
 import { Link, useSearchParams } from "react-router-dom";
 import { api, apiErrorMessage } from "../api/client";
 import OfficeView from "../components/OfficeView";
@@ -22,7 +24,8 @@ const officeKind = (f: DFile): "docx" | "pptx" | null => {
   return e === "docx" || e === "pptx" ? e : null;
 };
 const isPdf = (f: DFile) => ext(f.name) === "pdf";
-const icon = (f: DFile) => (isPdf(f) ? "📕" : ["doc", "docx"].includes(ext(f.name)) || f.url.includes("fmt=docx") ? "📘" : ["xls", "xlsx"].includes(ext(f.name)) || f.url.includes("fmt=xlsx") ? "📗" : ["ppt", "pptx"].includes(ext(f.name)) ? "📙" : ext(f.name) === "zip" ? "🗜️" : f.kind === "datos" ? "📝" : "📄");
+const fileKind = (f: DFile): FileKind => (isPdf(f) ? "pdf" : ["doc", "docx"].includes(ext(f.name)) || f.url.includes("fmt=docx") ? "doc" : ["xls", "xlsx"].includes(ext(f.name)) || f.url.includes("fmt=xlsx") ? "xls" : ["ppt", "pptx"].includes(ext(f.name)) ? "ppt" : ext(f.name) === "zip" ? "zip" : f.kind === "datos" ? "datos" : "file");
+const icon = (f: DFile, size = 40) => <FileGlyph kind={fileKind(f)} size={size} />;
 /** Página de lectura (Word, Excel, PowerPoint, ZIP, texto…) para cualquier archivo que no sea imagen ni PDF. */
 const previewUrl = (f: DFile) => {
   const m = f.url.match(/\/client\/([^/]+)\/datos\?fmt=(\w+)/);
@@ -172,7 +175,7 @@ export default function DrivePage() {
           {data.folders.map((f) => (
             <div key={f.path} className={`card relative !p-0 ${view === "icons" ? "" : "flex items-center"}`}>
               <button className={`flex min-w-0 flex-1 items-center gap-2 p-2 text-left ${view === "icons" ? "flex-col text-center" : ""}`} onClick={() => setPath(f.path)}>
-                <span style={{ fontSize: view === "icons" ? px * 0.42 : 22 }}>{f.group === "papelera" ? "🗑️" : f.group?.startsWith("fotos") ? "🖼️" : f.group === "escaneos" ? "🗂️" : "📁"}</span>
+                <span className="flex flex-none items-center justify-center"><FolderGlyph size={view === "icons" ? Math.round(px * 0.5) : 26} kind={f.group === "papelera" ? "papelera" : f.group?.startsWith("fotos") ? "fotos" : f.group === "escaneos" ? "escaneos" : "folder"} /></span>
                 <span className="min-w-0 max-w-full"><span className="block truncate text-sm font-medium">{f.name}</span><span className="block text-[11px] text-slate-500">{f.count} {f.unit}</span></span>
               </button>
               <button className={`px-2 py-1 text-slate-500 hover:text-slate-900 ${view === "icons" ? "absolute right-0 top-0" : ""}`} aria-label="Acciones" onClick={(e) => { e.stopPropagation(); setMenu(menu === f.path ? null : f.path); }}>⋯</button>
@@ -200,7 +203,7 @@ export default function DrivePage() {
                 <div key={f.name + f.kind + f.url} className="card relative !p-1.5">
                   <button className="block w-full" onClick={() => (selMode ? toggle(f) : setOpen(f))} title={dname(f)}>
                     <span className="flex items-center justify-center overflow-hidden rounded bg-slate-100" style={{ height: px * 0.78 }}>
-                      {isImg(f) ? <img src={inl(f)} alt={f.name} loading="lazy" className="h-full w-full object-cover" /> : <span style={{ fontSize: px * 0.4 }}>{icon(f)}</span>}
+                      {isImg(f) ? <img src={inl(f)} alt={f.name} loading="lazy" className="h-full w-full object-cover" /> : icon(f, Math.round(px * 0.5))}
                     </span>
                     <span className="mt-1 block truncate text-xs">{shown(f)}</span>
                     <span className="block text-[10px] text-slate-400">{KIND[f.kind] || f.kind}{f.older_count ? ` · +${f.older_count} ant.` : ""}</span>
@@ -219,7 +222,7 @@ export default function DrivePage() {
                     {selMode && f.kind !== "datos" && <input type="checkbox" aria-label="Elegir" checked={sel.has(f.name)} onChange={() => toggle(f)} className="h-5 w-5 flex-none" />}
                     <button className="flex min-w-0 flex-1 items-center gap-2 text-left" onClick={() => (selMode ? toggle(f) : setOpen(f))}>
                       <span className="flex h-10 w-10 flex-none items-center justify-center overflow-hidden rounded bg-slate-100 text-xl">
-                        {isImg(f) ? <img src={inl(f)} alt="" loading="lazy" className="h-full w-full object-cover" /> : icon(f)}
+                        {isImg(f) ? <img src={inl(f)} alt="" loading="lazy" className="h-full w-full object-cover" /> : icon(f, 28)}
                       </span>
                       <span className="min-w-0">
                         <span className="block truncate text-sm">{shown(f)}</span>

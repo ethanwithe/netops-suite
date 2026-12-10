@@ -348,8 +348,9 @@ def pull(entity: str, since: str = "", cursor: str = "", limit: int = 100,
     if entity == "client" and _sees_tenant(user):
         # el escritorio de un administrador guarda quién participa en cada cliente (para mostrar los de todos)
         pm = _participants(db, [r.id for r in rows])
-        for it in items:
+        for r, it in zip(rows, items):
             it["participants"] = pm.get(it["id"], [])
+            it["owner_id"] = r.owner_id or ""
     nxt = ""
     if more and rows:
         last = rows[-1]
