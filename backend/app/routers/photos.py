@@ -52,6 +52,10 @@ def _clean_config(cfg: dict) -> dict:
     out = {}
     for k in ("proy", "cliente", "sot", "cid", "contrata"):
         out[k] = str((cfg or {}).get(k, ""))[:300]
+    if (cfg or {}).get("kind") == "pj":
+        out["kind"] = "pj"                                    # ventana duplicada de Poder Judicial
+    if isinstance((cfg or {}).get("logoDe"), str):
+        out["logoDe"] = cfg["logoDe"][:60]                    # de qué ventana jala los logos ("" = independiente)
     for k in ("logoIzq", "logoDer"):
         v = (cfg or {}).get(k) or {}
         out[k] = {
@@ -85,11 +89,29 @@ def create_window(payload: schemas.PhotoWindowIn, db: Session = Depends(get_db),
     src_win = db.get(models.PhotoWindow, payload.copiar_de) if payload.copiar_de else None
     if src_win and not any(cfg.get(k) for k in ("proy", "cliente", "sot", "cid", "contrata")) and not any((cfg.get(k) or {}).get("id") for k in ("logoIzq", "logoDer")):
         cfg = _clean_config(src_win.config or {})          # copiar «tal cual»: también sus valores por defecto y logos
+        cfg.pop("kind", None)
+    want = _clean_config(payload.config)
+    if want.get("kind") == "pj" or (src_win and (src_win.config or {}).get("kind") == "pj"):
+        cfg["kind"] = "pj"
+    cfg["logoDe"] = want.get("logoDe") or "own"            # «own» = logos independientes; otro valor = jala los de esa ventana
     win = models.PhotoWindow(
         nombre=nombre[:80], config=cfg, orden=(last or 0) + 10
     )
     db.add(win)
     db.flush()
+    if cfg["logoDe"] == "own":
+        cfg = {**cfg}                                       # copia nueva: SQLAlchemy no ve cambios hechos en el mismo diccionario
+        # independiente: los logos elegidos se duplican para esta ventana (cambiarlos o borrarlos no afecta al modelo)
+        for k in ("logoIzq", "logoDer"):
+            lid = (cfg.get(k) or {}).get("id")
+            old = db.get(models.HeaderLogo, lid) if lid else None
+            if old:
+                new = models.HeaderLogo(posicion=old.posicion, ambito=f"win:{win.id}", nombre=old.nombre, content_type=old.content_type, data=old.data)
+                db.add(new)
+                db.flush()
+                cfg[k] = {"id": new.id, "path": "", "url": ""}
+        win.config = dict(cfg)
+        cache.delete_prefix("logos:")
 
     base = payload.copiar_de or ""
     if payload.items:
@@ -129,7 +151,12 @@ def update_window(win_id: str, payload: schemas.PhotoWindowIn, db: Session = Dep
     if not nombre:
         raise HTTPException(400, "Escribe un nombre para la ventana.")
     win.nombre = nombre[:80]
-    win.config = _clean_config(payload.config)
+    cfg, old = _clean_config(payload.config), (win.config or {})
+    if old.get("kind"):
+        cfg["kind"] = old["kind"]
+    if "logoDe" not in cfg and "logoDe" in old:
+        cfg["logoDe"] = old["logoDe"]
+    win.config = cfg
     db.commit()
     db.refresh(win)
     return win

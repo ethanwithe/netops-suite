@@ -64,21 +64,23 @@ const INITIAL: Form = {
   conclusiones: [""],
 };
 
-export default function PoderJudicialPage() {
-  const [f, setF] = usePersistentState<Form>("poderjudicial.form", INITIAL);
-  const [logo, setLogo] = usePersistentState<LogoSel>("poderjudicial.logo", NO_LOGO);
+/** `winId`: ventana duplicada de Poder Judicial (guarda lo suyo aparte). Sin `winId` es la ventana original. */
+export default function PoderJudicialPage({ winId, nombre, logoScope = "pj", onConfigure }: { winId?: string; nombre?: string; logoScope?: string; onConfigure?: () => void } = {}) {
+  const sfx = winId ? `.${winId}` : "";
+  const [f, setF] = usePersistentState<Form>(`poderjudicial.form${sfx}`, INITIAL);
+  const [logo, setLogo] = usePersistentState<LogoSel>(`poderjudicial.logo${sfx}`, NO_LOGO);
 
   const mem = { persist: false };
-  const [generating, setGenerating] = usePersistentState("poderjudicial.generating", false, mem);
-  const [result, setResult] = usePersistentState<Result | null>("poderjudicial.result", null, mem);
-  const [error, setError] = usePersistentState<string | null>("poderjudicial.error", null, mem);
+  const [generating, setGenerating] = usePersistentState(`poderjudicial.generating${sfx}`, false, mem);
+  const [result, setResult] = usePersistentState<Result | null>(`poderjudicial.result${sfx}`, null, mem);
+  const [error, setError] = usePersistentState<string | null>(`poderjudicial.error${sfx}`, null, mem);
 
   const navigate = useNavigate();
 
   // Todo lo del informe (textos, fotos, secciones) se guarda solo por SOT y se puede traer de vuelta.
   const wsState = useMemo(() => ({ ...f, logo }), [f, logo]);
   const ws = useWorkspace({
-    key: "pj", label: "Poder Judicial", sot: f.sot, nombre: f.sede,
+    key: winId ? `pj:${winId}` : "pj", label: nombre ? `Poder Judicial · ${nombre}` : "Poder Judicial", sot: f.sot, nombre: f.sede,
     state: wsState,
     clear: () => { setF({ ...INITIAL }); setResult(null); setError(null); },
     clientData: { sot: f.sot, nombre: f.sede },
@@ -173,7 +175,8 @@ export default function PoderJudicialPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h2 className="page-title">Reporte Fotográfico — RF Poder Judicial</h2>
+        <h2 className="page-title">Reporte Fotográfico — {nombre ?? "RF Poder Judicial"}</h2>
+        {onConfigure && <button type="button" className="btn-secondary mt-1 text-xs" onClick={onConfigure}>Configurar esta ventana (nombre y logos)</button>}
         <p className="text-slate-500 text-sm">Informe de diseño LAN Gestionada SOLAMED. Lo que escribas se conserva al cambiar de página.</p>
       </div>
 
@@ -185,7 +188,7 @@ export default function PoderJudicialPage() {
 
       <div className="card space-y-3">
         <h3 className="text-sm font-semibold text-slate-700">Portada</h3>
-        <LogoPicker posicion="izq" label="Logo de la portada" value={logo} onChange={setLogo} />
+        <LogoPicker posicion="izq" ambito={logoScope} label="Logo de la portada" value={logo} onChange={setLogo} />
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <label className="label">Título (una línea por renglón; renglón vacío = espacio)</label>

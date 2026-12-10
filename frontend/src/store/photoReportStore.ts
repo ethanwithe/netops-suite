@@ -219,6 +219,10 @@ export interface WindowConfig {
   contrata?: string;
   logoIzq?: { id: string | null };
   logoDer?: { id: string | null };
+  /** "pj" = ventana duplicada de Poder Judicial. */
+  kind?: "pj";
+  /** Logos: "own" = independientes; otro valor = jala los de esa ventana ("fotografico", "pj", "checklist", "win:<id>"). */
+  logoDe?: string;
 }
 
 const BUILTIN: FotoTipo[] = ["fibra", "gpon_ont", "gpon_modulo"];

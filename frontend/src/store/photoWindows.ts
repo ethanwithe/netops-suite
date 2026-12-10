@@ -64,10 +64,26 @@ export interface WindowInput {
   items?: { categoria: string; nombre: string }[];
 }
 
+/** Duplica la hoja de Poder Judicial (formato, textos y secciones) sin fotos ni datos del cliente. */
+function copyPjForm(fromId: string, toId: string): void {
+  try {
+    const raw = localStorage.getItem(`netops.ui.v1.poderjudicial.form${fromId ? "." + fromId : ""}`);
+    const v = raw ? (JSON.parse(raw)?.v as Record<string, unknown> | undefined) : undefined;
+    if (!v || typeof v !== "object") return;
+    const secs = Array.isArray(v.sections) ? (v.sections as { cells?: { images?: unknown[] }[] }[]) : [];
+    const clean = {
+      ...v, sede: "", sot: "", direccion: "", coordenadas: "", fotoUbicacion: null,
+      sections: secs.map((s) => ({ ...s, cells: (s.cells ?? []).map((c) => ({ ...c, images: [] })) })),
+    };
+    localStorage.setItem(`netops.ui.v1.poderjudicial.form.${toId}`, JSON.stringify({ v: clean, d: false }));
+  } catch { /* sin almacenamiento */ }
+}
+
 export async function createWindow(input: WindowInput): Promise<PhotoWindow> {
   const { desde, ...body } = input;
   const { data } = await api.post<PhotoWindow>("/photos/windows", body);
-  if (desde && desde !== "pj") copyReportStructure(desde, data.id);
+  if (desde === "pj" || data.config?.kind === "pj") copyPjForm(desde === "pj" ? "" : desde ?? "", data.id);
+  else if (desde) copyReportStructure(desde, data.id);
   set({ list: [...state.list, data] });
   return data;
 }
@@ -82,6 +98,14 @@ export async function deleteWindow(id: string): Promise<void> {
   await api.delete(`/photos/windows/${id}`);
   forgetWindow(id);
   set({ list: state.list.filter((w) => w.id !== id) });
+}
+
+/** Dónde están los logos de una ventana: los suyos («own»), los de otra ventana, o (ventanas antiguas) los del reporte fotográfico. */
+export function logoAmbito(win: PhotoWindow | undefined | null): string {
+  if (!win) return "fotografico";
+  const d = win.config?.logoDe;
+  if (d === undefined || d === null) return "fotografico";
+  return d === "own" || d === "" ? `win:${win.id}` : d;
 }
 
 export const windowRoute = (id: string) => `/fotografico/v/${id}`;

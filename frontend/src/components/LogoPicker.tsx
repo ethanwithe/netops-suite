@@ -7,6 +7,8 @@ import type { LogoSel } from "../logo";
 interface Props {
   /** "izq" = empresa, "der" = Claro. Cada lado tiene su propia lista. */
   posicion: "izq" | "der";
+  /** Dónde viven estos logos: cada ventana (CheckList, Poder Judicial, fotográfico...) tiene los suyos. */
+  ambito?: string;
   label: string;
   value: LogoSel;
   onChange: (value: LogoSel) => void;
@@ -17,7 +19,7 @@ interface Props {
  * datos, o carga uno nuevo (guardándolo para futuros reportes o usándolo
  * solo esta vez). Los guardados se pueden eliminar.
  */
-export default function LogoPicker({ posicion, label, value, onChange }: Props) {
+export default function LogoPicker({ posicion, ambito = "fotografico", label, value, onChange }: Props) {
   const [logos, setLogos] = useState<HeaderLogo[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -42,17 +44,22 @@ export default function LogoPicker({ posicion, label, value, onChange }: Props) 
     setLoading(true);
 
     api
-      .get<HeaderLogo[]>("/logos", { params: { posicion } })
-      .then(({ data }) => {
+      .get<HeaderLogo[]>("/logos", { params: { posicion, ambito } })
+      .then(async ({ data }) => {
         if (!alive) return;
-        setLogos(data);
         setError(null);
-
-        // El logo elegido (guardado en el navegador) pudo borrarse desde otro lado.
+        // El logo elegido pudo borrarse desde otro lado. Si solo es de otra ventana (logos antiguos), se conserva y se muestra.
         const sel = valueRef.current;
+        let list = data;
         if (sel.id && !data.some((l) => l.id === sel.id)) {
-          onChangeRef.current(NO_LOGO);
+          try {
+            const all = (await api.get<HeaderLogo[]>("/logos", { params: { posicion } })).data;
+            const keep = all.find((l) => l.id === sel.id);
+            if (keep) list = [...data, keep];
+            else if (alive) onChangeRef.current(NO_LOGO);
+          } catch { /* sin conexión: se deja como está */ }
         }
+        if (alive) setLogos(list);
       })
       .catch((e) => {
         if (alive) {
@@ -66,7 +73,7 @@ export default function LogoPicker({ posicion, label, value, onChange }: Props) 
     return () => {
       alive = false;
     };
-  }, [posicion]);
+  }, [posicion, ambito]);
 
   // Vista previa del archivo elegido (se libera al cambiar o desmontar)
   useEffect(() => {
@@ -106,6 +113,7 @@ export default function LogoPicker({ posicion, label, value, onChange }: Props) 
       form.append("file", file);
       form.append("nombre", nombre.trim());
       form.append("posicion", posicion);
+      form.append("ambito", ambito);
 
       const { data } = await api.post<HeaderLogo>("/logos", form, {
         headers: { "Content-Type": "multipart/form-data" },
