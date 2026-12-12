@@ -20,7 +20,7 @@ import { useWorkspace } from "../store/workspaces";
 import WorkspaceBar from "../components/WorkspaceBar";
 import type { ClientRecord } from "../store/clients";
 import type { ConsoleSession } from "../utils/webSerial";
-import { getSession, openWindow, setSetupCommands, useDock, useTerminal } from "../store/terminal";
+import { getSession, openWindow, setDock, setSetupCommands, useDock, useTerminal } from "../store/terminal";
 import {
   extractBandwidthMbps, extractModel, extractVlan, fechaLarga, fillCmd, hoyISO, isSatItem, parseRates, servicioLabel,
 } from "../utils/checklistInfo";
@@ -354,6 +354,16 @@ function Inner({ type }: { type: CkType }) {
               <button className="btn-secondary text-sm" onClick={() => { if (session.current) session.current.stopRequested = true; }}>Detener</button>
             )}
             {log && <span className="font-mono text-xs text-slate-600 break-all">{log}</span>}
+            {/* Marca a simple vista que se está saturando con otro software (a la derecha) */}
+            <button type="button" role="switch" aria-checked={saturando} disabled={dock.satRunning}
+              title={dock.satRunning ? "Saturando con la ventana de Saturación" : saturando ? "Clic para indicar que ya no saturas" : "Clic para indicar que estás saturando con otro software"}
+              onClick={() => setDock({ manualSat: !dock.manualSat })}
+              className={`ml-auto rounded-lg border px-3 py-1.5 text-sm font-semibold transition-colors ${saturando ? "border-red-500 bg-red-500 text-white" : "border-slate-300 text-slate-700 hover:border-red-400"}`}>
+              <span className="inline-flex items-center gap-1.5">
+                <span className={`h-2 w-2 rounded-full ${saturando ? "animate-pulse bg-white" : "bg-slate-300"}`} />
+                {saturando ? "Saturando: ON" : "Saturando: OFF"}
+              </span>
+            </button>
           </div>
 
 

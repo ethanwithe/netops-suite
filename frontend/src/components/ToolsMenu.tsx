@@ -42,19 +42,8 @@ export default function ToolsMenu() {
     </button>
   );
 
-  const saturando = dock.satRunning || dock.manualSat;
   return (
-    <div className="relative flex items-center gap-2" ref={box}>
-      {/* Marca a simple vista que se está saturando (también con otro software); lo usa el CheckList para capturar */}
-      <button type="button" role="switch" aria-checked={saturando} disabled={dock.satRunning}
-        title={dock.satRunning ? "Saturando con la ventana de Saturación" : saturando ? "Clic para indicar que ya no saturas" : "Clic para indicar que estás saturando con otro software"}
-        onClick={() => setDock({ manualSat: !dock.manualSat })}
-        className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors ${saturando ? "border-red-500 bg-red-500 text-white" : "border-slate-200 text-slate-700 hover:border-red-400 hover:bg-slate-50"}`}>
-        <span className="inline-flex items-center gap-1.5">
-          <span className={`h-2 w-2 rounded-full ${saturando ? "animate-pulse bg-white" : "bg-slate-300"}`} />
-          {saturando ? "Saturando: ON" : "Saturando: OFF"}
-        </span>
-      </button>
+    <div className="relative" ref={box}>
       <button type="button" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}
         className="lg rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:border-cyan2-500 hover:bg-slate-50">
         Herramientas ▾
