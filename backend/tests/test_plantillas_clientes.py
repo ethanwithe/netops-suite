@@ -23,19 +23,24 @@ def test_nombre_con_una_letra_de_menos():
     assert not cm._same_text("", "Algo largo")
 
 
-def test_endpoint_similar_y_catalogo(client):
-    r = client.post("/api/clients/sync", json={"sot": "91683098", "nombre": "Maxi Mobility Peru", "cid": "5566"})
-    assert r.status_code == 200, r.text
-    # misma SOT: es el mismo cliente, no se pregunta
-    assert client.post("/api/clients/similar", json={"sot": "91683098", "nombre": "Maxi Mobility Peru"}).json() == []
-    # SOT con un dígito mal + mismo nombre -> pregunta
-    s = client.post("/api/clients/similar", json={"sot": "91683099", "nombre": "Maxi Mobility Peru"}).json()
-    assert len(s) == 1 and s[0]["sot"] == "91683098" and set(s[0]["coinciden"]) >= {"sot", "nombre"}
-    # solo coincide una cosa: no pregunta
-    assert client.post("/api/clients/similar", json={"sot": "11111111", "nombre": "Maxi Mobility Peru"}).json() == []
-    # mismo nombre y mismo CID aunque la SOT sea otra
-    assert client.post("/api/clients/similar", json={"sot": "22222222", "nombre": "Maxi Mobilty Peru", "cid": "5566"}).json()[0]["sot"] == "91683098"
+def test_repetidos_admin_editar_y_papelera(client):
+    a = client.post("/api/clients/sync", json={"sot": "91683098", "nombre": "Maxi Mobility Peru", "cid": "5566"}).json()
+    b = client.post("/api/clients/sync", json={"sot": "91683099", "nombre": "Maxi Mobilty Peru"}).json()
+    client.post("/api/clients/sync", json={"sot": "11111111", "nombre": "Otro distinto", "cid": "1"})
+    g = client.get("/api/admin/clients/duplicates").json()
+    ids = [{c["id"] for c in x["clientes"]} for x in g]
+    assert {a["id"], b["id"]} in ids and all("11111111" not in [c["sot"] for c in x["clientes"]] for x in g)
+    assert all(c["owner_name"] for x in g for c in x["clientes"])
+    r = client.put("/api/admin/clients/" + b["id"], json={"sot": "91683098", "nombre": "Maxi Mobility Peru"})
+    assert r.status_code == 409
+    r = client.put("/api/admin/clients/" + b["id"], json={"sot": "91683097", "nombre": "Maxi Mobility Peru", "cid": "5566"})
+    assert r.status_code == 200 and r.json()["sot"] == "91683097"
+    assert client.delete("/api/admin/clients/" + b["id"]).status_code == 200
+    assert b["id"] not in [c["id"] for c in client.get("/api/admin/clients").json()]
+    assert b["id"] in [c["id"] for c in client.get("/api/admin/clients", params={"deleted": True}).json()]
 
+
+def test_catalogo_plantillas(client):
     cat = client.put("/api/templates/catalog/marca", json={"label": "Mikrotik Pro"}).json()
     assert any(m["key"] == "mikrotik_pro" and m["custom"] for m in cat["marcas"])
     cat = client.put("/api/templates/catalog/modelos", json={"marca": "mikrotik_pro", "modelos": ["RB4011", "rb4011", "CCR1036"]}).json()

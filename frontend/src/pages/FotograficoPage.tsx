@@ -472,7 +472,6 @@ function RunTab({
     key: `foto:${tipo}`, label: `Fotos · ${nombre}`, sot: s.sot, nombre: s.cliente, fecha: toISODate(s.fecha),
     state: wsState,
     clear: () => resetReport(tipo),
-    setClient: (c) => { setField(tipo, "sot", c.sot); if (c.nombre) setField(tipo, "cliente", c.nombre); },
     clientData: { sot: s.sot, nombre: s.cliente, fecha: s.fecha, cid: s.cid, proy: s.proy, contrata: s.contrata },
     apply: (saved) => importReport(tipo, saved),
     // Lo que necesita esta ventana de un cliente que ya existe: sus datos base (solo en campos vacíos).

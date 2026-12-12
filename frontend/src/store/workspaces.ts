@@ -13,7 +13,6 @@ import { expandDatos } from "./clientLink";
 import { askChoice } from "./dialog";
 import { allDrafts, delDraft, getDraft, putDraft } from "./localDraft";
 import { localWorkspace, queueWorkspace } from "../sync/engine";
-import { resolveClient } from "./clientGuard";
 import type { Draft } from "./localDraft";
 
 export interface WorkspaceInfo { sot: string; key: string; label: string; route: string; updated_at: string }
@@ -58,8 +57,6 @@ export interface WsOptions {
   clear?: () => void;
   /** Datos de la SOT que van a «Datos de cliente» al guardar a mano. */
   clientData?: ClientInput;
-  /** Si la persona confirma que es un cliente ya guardado (otra SOT/nombre), la ventana cambia a esos datos. */
-  setClient?: (c: { sot: string; nombre: string }) => void;
   /** Se llama después de «Guardar» a mano (p. ej. para guardar también un archivo generado en la carpeta del cliente). */
   afterSave?: () => void | Promise<void>;
 }
@@ -224,11 +221,6 @@ export function useWorkspace(o: WsOptions): WsApi {
             takeSaved(draft.state, "Se recuperó tu último trabajo de este equipo (lo que no se alcanzó a subir).", true);
             return;
           }
-          // Cliente nuevo: ¿se parece a uno que ya existe? (SOT con un dígito mal, nombre con una letra de menos...)
-          const cd0 = ref.current.clientData;
-          const g = await resolveClient({ sot, nombre: ref.current.nombre || cd0?.nombre, cid: cd0?.cid, proy: cd0?.proy });
-          if (dead) return;
-          if (g && g.sot !== sot && ref.current.setClient) { ref.current.setClient({ sot: g.sot, nombre: g.nombre || "" }); return; }
           setMode("free");
           // Sin nada guardado: se trae de «Datos de cliente» lo que esta ventana necesita.
           if (ref.current.fill) {

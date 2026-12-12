@@ -5,7 +5,6 @@ import ClientPicker from "../components/ClientPicker";
 import WorkspaceBar from "../components/WorkspaceBar";
 import { usePersistentState } from "../store/persistentState";
 import { attachFile, listClients, syncClient } from "../store/clients";
-import { resolveClient } from "../store/clientGuard";
 import { useWorkspace } from "../store/workspaces";
 import type { Fragment, Service, Vendor } from "../types";
 
@@ -321,7 +320,6 @@ function GenerarPlantilla({ cat, setCat, services }: { cat: Catalog; setCat: (c:
     clear: () => { setF(INIT); setPreview(""); },
     clientData: { sot, nombre: cliente, cid },
     apply: (saved) => { setF({ ...INIT, ...(saved ?? {}) }); },
-    setClient: (c) => set({ sot: c.sot, cliente: c.nombre || cliente }),
     afterSave: () => saveToClient(true),
   });
 
@@ -354,9 +352,7 @@ function GenerarPlantilla({ cat, setCat, services }: { cat: Catalog; setCat: (c:
   /** Con «Guardar» de arriba, el .txt también queda en la carpeta del cliente (como los demás documentos). */
   async function saveToClient(quiet = false) {
     if (!sot.trim()) { if (!quiet) alert("Escribe el CID del cliente."); return; }
-    const g = await resolveClient({ sot, nombre: cliente, cid });
-    if (!g) return;                                   // quedó por decidir
-    if (g.sot !== sot) set({ sot: g.sot, cliente: g.nombre ?? cliente });
+    const g = { sot, nombre: cliente };
     const text = await build();
     if (text == null) return;
     try {

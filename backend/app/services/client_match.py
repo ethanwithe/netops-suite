@@ -41,22 +41,45 @@ def _same_sot(a: str, b: str) -> bool:
     return len(diff) <= 2 and (len(diff) == 1 or (len(diff) == 2 and diff[1] == diff[0] + 1 and a[diff[0]] == b[diff[1]] and a[diff[1]] == b[diff[0]]))
 
 
-def similar(db: Session, user: models.User, sot: str, nombre: str = "", cid: str = "", proy: str = "") -> list[dict]:
-    """Clientes míos (otros distintos a la SOT exacta) que coinciden en 2 o más de: SOT, nombre, CID, proyecto."""
-    out = []
-    for c in ca.visible(db, user).all():
-        if _sot(c.sot) == _sot(sot):
-            continue                               # misma SOT = es el mismo cliente, como siempre
-        hits = []
-        if _same_sot(sot, c.sot):
-            hits.append("sot")
-        if _same_text(nombre, c.nombre):
-            hits.append("nombre")
-        if cid and c.cid and _norm(cid) == _norm(c.cid):
-            hits.append("cid")
-        if _same_text(proy, c.proy):
-            hits.append("proy")
-        if len(hits) >= 2:
-            out.append({"id": c.id, "sot": c.sot, "nombre": c.nombre, "cid": c.cid, "proy": c.proy, "coinciden": hits})
-    out.sort(key=lambda r: -len(r["coinciden"]))
-    return out[:5]
+def coincidencias(a: dict, b: dict) -> list[str]:
+    """Qué campos coinciden entre dos clientes (SOT igual o casi igual, nombre, CID, proyecto)."""
+    hits = []
+    if _same_sot(a.get("sot", ""), b.get("sot", "")):
+        hits.append("sot")
+    if _same_text(a.get("nombre", ""), b.get("nombre", "")):
+        hits.append("nombre")
+    if a.get("cid") and b.get("cid") and _norm(a["cid"]) == _norm(b["cid"]):
+        hits.append("cid")
+    if _same_text(a.get("proy", ""), b.get("proy", "")):
+        hits.append("proy")
+    return hits
+
+
+def grupos(rows: list[dict]) -> list[dict]:
+    """Agrupa clientes que coinciden de a pares en 2 o más campos. Devuelve [{clientes:[...], coinciden:[...]}]."""
+    n = len(rows)
+    parent = list(range(n))
+
+    def find(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    why: dict[int, set] = {}
+    for i in range(n):
+        for j in range(i + 1, n):
+            h = coincidencias(rows[i], rows[j])
+            if len(h) >= 2:
+                parent[find(i)] = find(j)
+                why.setdefault(i, set()).update(h)
+                why.setdefault(j, set()).update(h)
+    out: dict[int, dict] = {}
+    for i in range(n):
+        if i in why:
+            g = out.setdefault(find(i), {"clientes": [], "coinciden": set()})
+            g["clientes"].append(rows[i])
+            g["coinciden"] |= why[i]
+    res = [{"clientes": g["clientes"], "coinciden": sorted(g["coinciden"])} for g in out.values()]
+    res.sort(key=lambda g: -len(g["clientes"]))
+    return res

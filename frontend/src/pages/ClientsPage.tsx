@@ -4,7 +4,7 @@ import { apiErrorMessage, setActingClient } from "../api/client";
 import Spinner from "../components/Spinner";
 import { usePersistentState } from "../store/persistentState";
 import { createClient, deleteClient, listClients, listTrash, restoreClient, updateClient } from "../store/clients";
-import { adminPurge, adminRestore, exportClientUrl, exportClientsUrl, FORMATS, listAllClients, listUsers, mergeClients, setParticipants } from "../store/admin";
+import { adminEditClient, adminPurge, adminRestore, adminTrash, listDuplicates, exportClientUrl, exportClientsUrl, FORMATS, listAllClients, listUsers, mergeClients, setParticipants } from "../store/admin";
 import type { AdminUser } from "../store/admin";
 import { can, useAuth } from "../store/auth";
 import type { ClientInput, ClientRecord } from "../store/clients";
@@ -28,6 +28,7 @@ export default function ClientsPage({ all = false }: { all?: boolean }) {
   const [month, setMonth] = usePersistentState(`clients.month.${y ?? "all"}`, new Date().getMonth() + 1);
   const [editing, setEditing] = useState<ClientRecord | "new" | null>(null);
   const [trash, setTrash] = useState(false);
+  const [dups, setDups] = useState(false);
   const [userId, setUserId] = useState("");
   const [monthFilter, setMonthFilter] = useState("");
   const [users, setUsers] = useState<AdminUser[]>([]);
@@ -86,12 +87,15 @@ export default function ClientsPage({ all = false }: { all?: boolean }) {
             <input type="month" className="input w-auto" value={monthFilter} onChange={(e) => setMonthFilter(e.target.value)} aria-label="Mes" />
           </>
         )}
+        {all && <button className={`${dups ? "btn-primary" : "btn-secondary"} text-sm`} onClick={() => setDups(!dups)}>Clientes repetidos</button>}
         {!trash && <button className="btn-primary text-sm" onClick={() => setEditing("new")}>Agregar cliente</button>}
         <button className={`${trash ? "btn-primary" : "btn-secondary"} text-sm`} onClick={() => setTrash(!trash)}>{trash ? "Salir de la papelera" : "Papelera"}</button>
         {can(me, "exportar") && !trash && (
           <ExportMenu label="Descargar lista" urlFor={(f) => exportClientsUrl({ format: f, scope: all ? "all" : "mine", user_id: userId, month: monthFilter || (y && !all ? `${y}-${String(month).padStart(2, "0")}` : ""), year: monthFilter ? undefined : y, q })} />
         )}
       </div>
+
+      {all && dups && <DuplicatesPanel onChanged={() => void reload()} />}
 
       {y && !all && !trash && (
         <div className="flex flex-wrap gap-2">
@@ -406,6 +410,71 @@ function AssocEditor({ c, users, onClose, onSaved }: { c: ClientRecord; users: A
           <button className="btn-primary" onClick={save} disabled={busy}>{busy ? "Guardando…" : "Guardar"}</button>
         </div>
       </div>
+    </div>
+  );
+}
+
+const CAMPO_LABEL: Record<string, string> = { sot: "SOT", nombre: "Nombre", cid: "CID", proy: "Proyecto" };
+/** Dos confirmaciones seguidas antes de una acción que no es de solo lectura. */
+const confirm2 = (a: string, b: string) => window.confirm(a) && window.confirm(b);
+
+/** Clientes de todos que parecen repetidos (coinciden en 2 o más de SOT, nombre, CID, proyecto): editar, papelera o eliminar. */
+function DuplicatesPanel({ onChanged }: { onChanged: () => void }) {
+  const [groups, setGroups] = useState<import("../store/admin").DupGroup[] | null>(null);
+  const [err, setErr] = useState("");
+  const [edit, setEdit] = useState<{ id: string; sot: string; nombre: string; cid: string; proy: string; contrata: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const load = useCallback(() => { listDuplicates().then(setGroups).catch((e) => setErr(apiErrorMessage(e, "No se pudo buscar."))); }, []);
+  useEffect(() => { load(); }, [load]);
+  const run = async (f: () => Promise<unknown>) => {
+    setBusy(true);
+    try { await f(); load(); onChanged(); } catch (e) { alert(apiErrorMessage(e, "No se pudo completar.")); } finally { setBusy(false); }
+  };
+  return (
+    <div className="card space-y-3">
+      <div className="flex items-center justify-between">
+        <h3 className="text-sm font-semibold text-slate-700">Clientes repetidos {groups ? `(${groups.length} grupo${groups.length === 1 ? "" : "s"})` : ""}</h3>
+        <button className="btn-secondary text-xs" onClick={load}>Buscar de nuevo</button>
+      </div>
+      <p className="text-xs text-slate-500">Se muestran los clientes de todos los usuarios que coinciden en 2 o más de: SOT (o casi igual), nombre, CID y proyecto. Cada acción pide dos confirmaciones.</p>
+      {err && <p className="text-sm text-red-600">{err}</p>}
+      {!groups && !err && <Spinner />}
+      {groups && groups.length === 0 && <p className="text-sm text-slate-500">No se encontraron clientes repetidos.</p>}
+      {groups?.map((g, gi) => (
+        <div key={gi} className="rounded-lg border border-amber-300 bg-amber-50/40 p-2">
+          <p className="mb-1 text-xs text-amber-700">Coinciden en: {g.coinciden.map((k) => CAMPO_LABEL[k] ?? k).join(", ")}</p>
+          <div className="divide-y divide-slate-200">
+            {g.clientes.map((c) => (
+              <div key={c.id} className="py-2 text-sm">
+                {edit?.id === c.id ? (
+                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+                    {(["sot", "nombre", "cid", "proy", "contrata"] as const).map((k) => (
+                      <input key={k} className="input !py-1" placeholder={CAMPO_LABEL[k] ?? "Contrata"} value={edit[k]} onChange={(e) => setEdit({ ...edit, [k]: e.target.value })} />
+                    ))}
+                    <div className="col-span-2 flex gap-2 sm:col-span-5">
+                      <button className="btn-primary text-xs" disabled={busy}
+                        onClick={() => { if (confirm2(`¿Guardar los cambios del cliente SOT ${c.sot}?`, "Segunda confirmación: ¿seguro que quieres modificarlo?")) void run(async () => { await adminEditClient(c.id, edit); setEdit(null); }); }}>Guardar</button>
+                      <button className="btn-secondary text-xs" onClick={() => setEdit(null)}>Cancelar</button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="min-w-0 flex-1">
+                      <div className="font-medium break-words">SOT {c.sot} · {c.nombre || "(sin nombre)"}</div>
+                      <div className="text-xs text-slate-500">CID {c.cid || "—"} · Proyecto {c.proy || "—"} · Usuario: <b>{(c.participants?.map((p) => p.name).join(", ")) || c.owner_name || "—"}</b></div>
+                    </div>
+                    <button className="btn-secondary text-xs" onClick={() => setEdit({ id: c.id, sot: c.sot, nombre: c.nombre || "", cid: c.cid || "", proy: c.proy || "", contrata: c.contrata || "" })}>Editar</button>
+                    <button className="btn-secondary text-xs" disabled={busy}
+                      onClick={() => { if (confirm2(`¿Mandar a la papelera la SOT ${c.sot} (${c.nombre || "sin nombre"})?`, "Segunda confirmación: se podrá recuperar desde la papelera. ¿Continuar?")) void run(() => adminTrash(c.id)); }}>A papelera</button>
+                    <button className="text-xs text-red-600 hover:underline" disabled={busy}
+                      onClick={() => { if (confirm2(`¿ELIMINAR la SOT ${c.sot} con todo su trabajo guardado?`, "Segunda confirmación: esto NO se puede deshacer. ¿Eliminar definitivamente?")) void run(() => adminPurge(c.id)); }}>Eliminar</button>
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      ))}
     </div>
   );
 }
