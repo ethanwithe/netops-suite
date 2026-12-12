@@ -12,7 +12,8 @@ import type { Fragment, Service, Vendor } from "../types";
 type Tab = "generar" | "crud";
 const MEM = { persist: false } as const;
 
-interface Opcion { d: string; v: string }
+interface Opcion { d: string; vs?: string[]; v?: string }
+const valores = (o: Opcion) => o.vs ?? (o.v ? [o.v] : []);
 interface Catalog { marcas: (Vendor & { custom?: boolean })[]; modelos: Record<string, string[]>; opciones?: Record<string, Opcion[]> }
 const splitModels = (s: string) => (s || "").split(",").map((x) => x.trim()).filter(Boolean);
 
@@ -429,28 +430,42 @@ function GenerarPlantilla({ cat, setCat, services }: { cat: Catalog; setCat: (c:
   );
 }
 
-/** Campo de una variable con su lista de opciones guardadas: clic en una = se escribe su valor. */
+/** Campo de una variable: ▾ muestra sus opciones (una descripción con sus valores debajo); clic en un valor = se escribe en el campo. */
 function VarField({ name, value, opciones, onChange, onOpciones }:
   { name: string; value: string; opciones: Opcion[]; onChange: (v: string) => void; onOpciones: (l: Opcion[]) => Promise<void> }) {
   const [open, setOpen] = useState(false);
-  const ask = (t: string, d = "") => { const r = window.prompt(t, d); return r === null ? null : r.trim(); };
-  async function add() {
-    const d = ask(`Descripción de la opción (solo para identificarla en la lista):`);
-    if (d === null) return;
-    const v = ask(`Valor que se escribirá en ${name}:`, value);
-    if (!v) return;
-    await onOpciones([...opciones, { d, v }]);
+  // Qué se está escribiendo: "g:<i>" descripción, "v:<i>:<k>" valor existente, "n:<i>" valor nuevo en el grupo i, "new" grupo nuevo
+  const [ed, setEd] = useState<string | null>(null);
+  const [txt, setTxt] = useState("");
+  const [txt2, setTxt2] = useState("");
+  const groups = opciones.map((o) => ({ d: o.d, vs: valores(o) }));
+  const save = (g: { d: string; vs: string[] }[]) => onOpciones(g.map((x) => ({ d: x.d, vs: x.vs })));
+  const start = (k: string, t = "", t2 = "") => { setEd(k); setTxt(t); setTxt2(t2); };
+  async function commit() {
+    if (ed === null) return;
+    const t = txt.trim();
+    const g = groups.map((x) => ({ d: x.d, vs: [...x.vs] }));
+    if (ed === "new") { if (!t && !txt2.trim()) { setEd(null); return; } g.push({ d: t, vs: txt2.trim() ? [txt2.trim()] : [] }); }
+    else {
+      const [kind, i, k] = ed.split(":");
+      const gi = Number(i);
+      if (kind === "g") g[gi].d = t;
+      else if (kind === "n") { if (t) g[gi].vs.push(t); }
+      else if (kind === "v") { if (t) g[gi].vs[Number(k)] = t; }
+    }
+    setEd(null);
+    await save(g);
   }
-  async function edit(i: number) {
-    const d = ask("Descripción:", opciones[i].d);
-    if (d === null) return;
-    const v = ask("Valor:", opciones[i].v);
-    if (!v) return;
-    await onOpciones(opciones.map((o, k) => (k === i ? { d, v } : o)));
-  }
-  async function del(i: number) {
-    if (confirm(`¿Eliminar la opción '${opciones[i].d || opciones[i].v}'?`)) await onOpciones(opciones.filter((_, k) => k !== i));
-  }
+  const delGroup = async (i: number) => { if (confirm(`¿Eliminar la opción '${groups[i].d || "(sin descripción)"}' y sus valores?`)) await save(groups.filter((_, k) => k !== i)); };
+  const delValue = async (i: number, k: number) => { if (confirm("¿Eliminar este valor?")) await save(groups.map((x, j) => (j === i ? { ...x, vs: x.vs.filter((_, m) => m !== k) } : x))); };
+  const editor = (ph: string, ph2?: string) => (
+    <div className="flex flex-wrap items-center gap-1 p-1">
+      <input autoFocus className="input !py-1 flex-1 min-w-[8rem]" placeholder={ph} value={txt} onChange={(e) => setTxt(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") void commit(); if (e.key === "Escape") setEd(null); }} />
+      {ph2 && <input className="input !py-1 flex-1 min-w-[8rem]" placeholder={ph2} value={txt2} onChange={(e) => setTxt2(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") void commit(); if (e.key === "Escape") setEd(null); }} />}
+      <button type="button" className="btn-primary !px-2 !py-1 text-xs" onClick={() => void commit()}>OK</button>
+      <button type="button" className="text-xs text-slate-500" onClick={() => setEd(null)}>Cancelar</button>
+    </div>
+  );
   return (
     <div className="relative">
       <label className="label">{name}</label>
@@ -459,19 +474,35 @@ function VarField({ name, value, opciones, onChange, onOpciones }:
         <button type="button" className="btn-secondary px-2" title="Opciones guardadas" onClick={() => setOpen((o) => !o)}>▾</button>
       </div>
       {open && (
-        <div className="pop-solid absolute left-0 right-0 z-20 mt-1 max-h-64 overflow-y-auto rounded-lg border p-1 shadow-lg">
-          {opciones.length === 0 && <p className="p-2 text-xs text-slate-400">Sin opciones todavía.</p>}
-          {opciones.map((o, i) => (
-            <div key={i} className="flex items-center gap-1 rounded px-1 py-1 text-sm hover:bg-slate-50">
-              <button type="button" className="min-w-0 flex-1 truncate text-left" title={o.v} onClick={() => { onChange(o.v); setOpen(false); }}>{o.d || o.v}</button>
-              <button type="button" className="text-xs text-brand-600" onClick={() => edit(i)} title="Editar">✎</button>
-              <button type="button" className="text-xs text-red-600" onClick={() => del(i)} title="Eliminar">✕</button>
+        <div className="pop-solid absolute left-0 z-20 mt-1 max-h-80 w-[min(22rem,90vw)] overflow-y-auto rounded-lg border p-1 shadow-lg">
+          {groups.length === 0 && ed !== "new" && <p className="p-2 text-xs text-slate-400">Sin opciones todavía.</p>}
+          {groups.map((g, i) => (
+            <div key={i} className="mb-1 rounded border border-slate-200 p-1">
+              {ed === `g:${i}` ? editor("Descripción") : (
+                <div className="flex items-center gap-1 px-1">
+                  <span className="flex-1 truncate text-xs font-semibold text-slate-600">{g.d || "(sin descripción)"}</span>
+                  <button type="button" className="text-xs text-brand-600" title="Editar descripción" onClick={() => start(`g:${i}`, g.d)}>✎</button>
+                  <button type="button" className="text-xs text-red-600" title="Eliminar opción" onClick={() => void delGroup(i)}>✕</button>
+                </div>
+              )}
+              {g.vs.map((v, k) => (ed === `v:${i}:${k}` ? <div key={k}>{editor("Valor")}</div> : (
+                <div key={k} className="flex items-center gap-1 rounded pl-3 hover:bg-slate-50">
+                  <button type="button" className="min-w-0 flex-1 break-all py-0.5 text-left text-sm" onClick={() => { onChange(v); setOpen(false); }}>{v}</button>
+                  <button type="button" className="text-xs text-brand-600" title="Editar" onClick={() => start(`v:${i}:${k}`, v)}>✎</button>
+                  <button type="button" className="text-xs text-red-600" title="Eliminar" onClick={() => void delValue(i, k)}>✕</button>
+                </div>
+              )))}
+              {ed === `n:${i}` ? editor("Nuevo valor") : (
+                <button type="button" className="ml-3 text-xs text-brand-600 hover:underline" onClick={() => start(`n:${i}`)}>+ agregar valor</button>
+              )}
             </div>
           ))}
-          <div className="mt-1 flex justify-between border-t p-1">
-            <button type="button" className="btn-secondary text-xs" onClick={add}>+ Agregar opción</button>
-            <button type="button" className="text-xs text-slate-500" onClick={() => setOpen(false)}>Cerrar</button>
-          </div>
+          {ed === "new" ? <div className="rounded border border-slate-200">{editor("Descripción", "Valor")}</div> : (
+            <div className="flex justify-between p-1">
+              <button type="button" className="btn-secondary text-xs" onClick={() => start("new", "", value)}>+ Agregar opción</button>
+              <button type="button" className="text-xs text-slate-500" onClick={() => setOpen(false)}>Cerrar</button>
+            </div>
+          )}
         </div>
       )}
     </div>

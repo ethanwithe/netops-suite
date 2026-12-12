@@ -52,8 +52,9 @@ def test_endpoint_similar_y_catalogo(client):
     cat = client.delete("/api/templates/catalog/marca/" + k).json()
     assert all(m["key"] != k for m in cat["marcas"])
     # opciones de una variable
-    cat = client.put("/api/templates/catalog/opciones", json={"variable": "IP_WAN", "opciones": [{"d": "Descripción 1", "v": "10.0.0.1"}, {"d": "x", "v": ""}]}).json()
-    assert cat["opciones"]["IP_WAN"] == [{"d": "Descripción 1", "v": "10.0.0.1"}]
+    cat = client.put("/api/templates/catalog/opciones", json={"variable": "IP_WAN", "opciones": [{"d": "Descripción 1", "vs": ["10.0.0.1", " 190.1.1.1 ", ""]}, {"d": "", "vs": []}, {"d": "viejo", "v": "9.9.9.9"}]}).json()
+    assert "opciones" in cat, cat
+    assert cat["opciones"]["IP_WAN"] == [{"d": "Descripción 1", "vs": ["10.0.0.1", "190.1.1.1"]}, {"d": "viejo", "vs": ["9.9.9.9"]}]
     assert "IP_WAN" not in client.put("/api/templates/catalog/opciones", json={"variable": "IP_WAN", "opciones": []}).json()["opciones"]
     # servicios: se borra solo si nadie lo usa
     client.post("/api/services", json={"clave": "svc_tmp", "etiqueta": "Tmp"})
