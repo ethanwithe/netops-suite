@@ -256,7 +256,7 @@ export default function DrivePage() {
         </>
       )}
 
-      {open && <Viewer f={open} list={images} onOpen={setOpen} onClose={() => setOpen(null)} onDownload={(fmt) => downloadFile(open, fmt)} />}
+      {open && <Viewer f={open} list={images} all={data?.files || []} onOpen={setOpen} onClose={() => setOpen(null)} onDownload={(fmt) => downloadFile(open, fmt)} />}
       {moveFile && <MoveFileDialog f={moveFile} fromId={clientOf(moveFile)} onClose={() => setMoveFile(null)} onDone={(to) => { const f = moveFile; setMoveFile(null); void run(() => api.post("/drive/file/move", { client_id: clientOf(f), name: f.name, to_client_id: to }), "Archivo movido."); }} />}
       {moveFolder && <MoveFolderDialog name={moveFolder.name} onClose={() => setMoveFolder(null)} onDone={(y, m) => { const id = moveFolder.key; setMoveFolder(null); void run(() => api.post(`/drive/client/${id}/move`, { year: y, month: m }), "Carpeta movida."); }} />}
     </div>
@@ -281,8 +281,11 @@ function FileMenu({ f, trash, onRestore, onPurge, onOpen, onDl, onMove, onDel }:
 }
 
 /** Vista previa: imágenes (con ◀ ▶) y PDF se ven directo; Word, Excel, PowerPoint, texto y ZIP se abren como página de lectura. */
-function Viewer({ f, list, onOpen, onClose, onDownload }: { f: DFile; list: DFile[]; onOpen: (f: DFile) => void; onClose: () => void; onDownload: (fmt?: string) => void }) {
+function Viewer({ f, list, all, onOpen, onClose, onDownload }: { f: DFile; list: DFile[]; all: DFile[]; onOpen: (f: DFile) => void; onClose: () => void; onDownload: (fmt?: string) => void }) {
   const [dfmt, setDfmt] = useState("txt");
+  // Un PPTX de gráfica con su PDF al lado: se muestra el PDF (fiel al original)
+  const stem = f.name.replace(/\.pptx$/i, "");
+  const twin = ext(f.name) === "pptx" ? all.find((x) => isPdf(x) && x.name.replace(/\.pdf$/i, "") === stem) : undefined;
   const idx = list.findIndex((x) => x.url === f.url);
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
@@ -308,8 +311,9 @@ function Viewer({ f, list, onOpen, onClose, onDownload }: { f: DFile; list: DFil
       </div>
       <div className="relative flex min-h-0 flex-1 items-center justify-center p-2" onClick={(e) => e.stopPropagation()}>
         {isImg(f) && <img src={inl(f)} alt={f.name} className="max-h-full max-w-full object-contain" />}
+        {twin && <iframe src={inl(twin)} title={f.name} className="h-full w-full max-w-4xl rounded bg-white" />}
         {isPdf(f) && <iframe src={inl(f)} title={f.name} className="h-full w-full max-w-4xl rounded bg-white" />}
-        {!isImg(f) && !isPdf(f) && (officeKind(f)
+        {!isImg(f) && !isPdf(f) && !twin && (officeKind(f)
           ? <OfficeView key={f.url} url={f.url} kind={officeKind(f)!} name={f.name} fallback={previewUrl(f)} />
           : <iframe src={previewUrl(f)} title={f.name} sandbox="" className="h-full w-full max-w-4xl rounded bg-white" />)}
         {idx > 0 && <button className="absolute left-2 top-1/2 -translate-y-1/2 rounded-full bg-white/20 px-3 py-2 text-2xl text-white" onClick={() => onOpen(list[idx - 1])} aria-label="Anterior">‹</button>}
