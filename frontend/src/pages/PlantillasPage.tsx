@@ -13,7 +13,7 @@ const MEM = { persist: false } as const;
 
 interface Opcion { d: string; vs?: string[]; v?: string }
 const valores = (o: Opcion) => o.vs ?? (o.v ? [o.v] : []);
-interface Catalog { marcas: (Vendor & { custom?: boolean })[]; modelos: Record<string, string[]>; opciones?: Record<string, Opcion[]> }
+interface Catalog { marcas: (Vendor & { custom?: boolean })[]; modelos: Record<string, string[]>; opciones?: Record<string, Opcion[]>; servicios?: Record<string, string[]> }
 const splitModels = (s: string) => (s || "").split(",").map((x) => x.trim()).filter(Boolean);
 
 export default function PlantillasPage() {
@@ -66,6 +66,8 @@ function FragmentsCrud({ cat, setCat, services, setServices }:
 
   const marcaObj = cat.marcas.find((m) => m.key === marca);
   const modelosMarca = cat.modelos[marca] ?? [];
+  const serviciosMarca = (cat.servicios?.[marca] ?? []).map((c) => services.find((s) => s.clave === c)).filter(Boolean) as Service[];
+  const otrosServicios = services.filter((s) => !(cat.servicios?.[marca] ?? []).includes(s.clave));
   const selected = fragments.find((f) => f.id === draft.selectedId) ?? null;
 
   function reload() {
@@ -132,25 +134,38 @@ function FragmentsCrud({ cat, setCat, services, setServices }:
     setDraft((d) => ({ ...d, modelos: d.modelos.filter((x) => x !== m) }));
   }
 
-  // ---- servicios
+  // ---- servicios (cada marca tiene los suyos)
+  async function setServiciosMarca(claves: string[]) {
+    const r = await guard(() => api.put("/templates/catalog/servicios", { marca, servicios: claves }));
+    if (r) setCat(r.data);
+    return !!r;
+  }
+  async function addServicioExistente(clave: string) {
+    if (clave) await setServiciosMarca([...(cat.servicios?.[marca] ?? []), clave]);
+  }
   async function addServicio() {
     const et = await ask("Nombre del nuevo servicio:");
     if (!et) return;
     const clave = et.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
     if (!clave) return;
-    const r = await guard(() => api.post("/services", { clave, etiqueta: et }));
-    if (r) setServices((p) => [...p, r.data]);
-  }
-  async function delServicio(s: Service) {
-    if (!confirm(`¿Eliminar el servicio '${s.etiqueta}'?`)) return;
-    const r = await guard(() => api.delete(`/services/${s.clave}`));
-    if (r) { setServices((p) => p.filter((x) => x.clave !== s.clave)); setDraft((d) => ({ ...d, servSel: d.servSel.filter((x) => x !== s.clave) })); }
+    let svc = services.find((x) => x.clave === clave);
+    if (!svc) {
+      const r = await guard(() => api.post("/services", { clave, etiqueta: et }));
+      if (!r) return;
+      svc = r.data as Service;
+      setServices((p) => [...p, r.data]);
+    }
+    await setServiciosMarca([...(cat.servicios?.[marca] ?? []), clave]);
   }
   async function renameServicio(s: Service) {
     const et = await ask("Nuevo nombre del servicio:", s.etiqueta);
     if (!et || et === s.etiqueta) return;
     const r = await guard(() => api.put(`/services/${s.clave}`, { clave: s.clave, etiqueta: et }));
     if (r) setServices((p) => p.map((x) => (x.clave === s.clave ? r.data : x)));
+  }
+  async function delServicio(s: Service) {
+    if (!confirm(`¿Quitar el servicio '${s.etiqueta}' de ${marcaObj?.label}?`)) return;
+    if (await setServiciosMarca((cat.servicios?.[marca] ?? []).filter((c) => c !== s.clave))) setDraft((d) => ({ ...d, servSel: d.servSel.filter((x) => x !== s.clave) }));
   }
 
   async function save() {
@@ -231,14 +246,21 @@ function FragmentsCrud({ cat, setCat, services, setServices }:
         <div>
           <label className="label">Servicios a los que aplica</label>
           <div className="flex flex-wrap gap-2 mb-2">
-            {services.map((s) => (
+            {serviciosMarca.length === 0 && <span className="text-xs text-slate-400">{marcaObj?.label} aún no tiene servicios: agrega el primero.</span>}
+            {serviciosMarca.map((s) => (
               <span key={s.clave} className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs border ${servSel.includes(s.clave) ? "bg-brand-600 text-white border-brand-600" : "bg-white text-slate-600 border-slate-300"}`}>
                 <label className="cursor-pointer"><input type="checkbox" className="hidden" checked={servSel.includes(s.clave)} onChange={() => toggleServicio(s.clave)} />{s.etiqueta}</label>
                 <button type="button" title="Cambiar nombre" className="opacity-70 hover:opacity-100" onClick={() => renameServicio(s)}>✎</button>
                 <button type="button" title="Eliminar servicio" className="opacity-70 hover:opacity-100" onClick={() => delServicio(s)}>✕</button>
               </span>
             ))}
-            <button className="btn-secondary text-xs" onClick={addServicio}>+ agregar servicio</button>
+            {otrosServicios.length > 0 && (
+              <select className="input !w-auto !py-1 text-xs" value="" onChange={(e) => void addServicioExistente(e.target.value)}>
+                <option value="">+ agregar existente…</option>
+                {otrosServicios.map((s) => <option key={s.clave} value={s.clave}>{s.etiqueta}</option>)}
+              </select>
+            )}
+            <button className="btn-secondary text-xs" onClick={addServicio}>+ servicio nuevo</button>
           </div>
         </div>
 
@@ -261,7 +283,7 @@ function FragmentsCrud({ cat, setCat, services, setServices }:
 const INIT = { sot: "", cliente: "", sede: "", cid: "", marca: "", modelo: "", servicio: "", vars: {} as Record<string, string> };
 
 function GenerarPlantilla({ cat, setCat, services }: { cat: Catalog; setCat: (c: Catalog) => void; services: Service[] }) {
-  const [f, setF] = usePersistentState("plantillas.gen2", INIT);
+  const [f, setF] = usePersistentState("plantillas.gen3", INIT);
   const { sot, cliente, sede, cid, marca, modelo, servicio, vars } = f;
   // Variables que se llenan solas con lo de arriba (se escriban como se escriban: CLIENTE, cliente...)
   const AUTO: Record<string, string> = { CLIENTE: cliente, CID: cid, SEDE: sede };
@@ -273,12 +295,12 @@ function GenerarPlantilla({ cat, setCat, services }: { cat: Catalog; setCat: (c:
   const [preview, setPreview] = usePersistentState("plantillas.preview2", "", MEM);
   const [note, setNote] = useState("");
 
+  // Servicios que tiene la marca elegida (si el guardado ya no existe, se vuelve a "elegir")
+  const serviciosMarca = (cat.servicios?.[marca] ?? []).map((c) => services.find((x) => x.clave === c)).filter(Boolean) as Service[];
   useEffect(() => {
-    if (cat.marcas.length && !cat.marcas.some((m) => m.key === marca)) set({ marca: cat.marcas[0].key });
-  }, [cat.marcas]);
-  useEffect(() => {
-    if (services.length && !services.some((s) => s.clave === servicio)) set({ servicio: services[0].clave });
-  }, [services]);
+    if (cat.marcas.length && marca && !cat.marcas.some((m) => m.key === marca)) set({ marca: "", modelo: "", servicio: "" });
+    else if (marca && servicio && cat.servicios && !(cat.servicios[marca] ?? []).includes(servicio)) set({ servicio: "" });
+  }, [cat.marcas, cat.servicios]);
 
   // Los fragmentos de la marca + servicio (y modelo, si se elige) entran solos; sus {variables} se piden solas.
   const modelosMarca = cat.modelos[marca] ?? [];
@@ -288,7 +310,7 @@ function GenerarPlantilla({ cat, setCat, services }: { cat: Catalog; setCat: (c:
   );
   const ids = elegidos.map((x) => x.id).join(",");
   useEffect(() => {
-    if (!marca || !servicio) return;
+    if (!marca || !servicio) { setFragments([]); return; }
     api.get("/templates/fragments", { params: { marca, servicio } }).then((r) => setFragments(r.data));
   }, [marca, servicio]);
   useEffect(() => {
@@ -381,7 +403,8 @@ function GenerarPlantilla({ cat, setCat, services }: { cat: Catalog; setCat: (c:
       <Panel id="marca" title={`Marca · modelo · servicio${marca ? " · " + (cat.marcas.find((m) => m.key === marca)?.label ?? "") : ""}`} grid>
         <div>
           <label className="label">Marca</label>
-          <select className="input" value={marca} onChange={(e) => set({ marca: e.target.value, modelo: "" })}>
+          <select className="input" value={marca} onChange={(e) => set({ marca: e.target.value, modelo: "", servicio: "" })}>
+            <option value="">(elegir marca)</option>
             {cat.marcas.map((v) => <option key={v.key} value={v.key}>{v.label}</option>)}
           </select>
         </div>
@@ -394,12 +417,13 @@ function GenerarPlantilla({ cat, setCat, services }: { cat: Catalog; setCat: (c:
         </div>
         <div>
           <label className="label">Servicio</label>
-          <select className="input" value={servicio} onChange={(e) => set({ servicio: e.target.value })}>
-            {services.map((s) => <option key={s.clave} value={s.clave}>{s.etiqueta}</option>)}
+          <select className="input" value={servicio} disabled={!marca} onChange={(e) => set({ servicio: e.target.value })}>
+            <option value="">{marca ? (serviciosMarca.length ? "(elegir servicio)" : "(esta marca no tiene servicios)") : "(primero elige la marca)"}</option>
+            {serviciosMarca.map((s) => <option key={s.clave} value={s.clave}>{s.etiqueta}</option>)}
           </select>
         </div>
         <p className="sm:col-span-3 text-xs text-slate-500">
-          {elegidos.length ? `Se usan ${elegidos.length} fragmento(s): ${elegidos.map((x) => x.nombre).join(" · ")}` : "No hay fragmentos para esta combinación: créalos en «Fragmentos (editar)»."}
+          {!marca || !servicio ? "Elige la marca y el servicio para cargar sus fragmentos." : elegidos.length ? `Se usan ${elegidos.length} fragmento(s): ${elegidos.map((x) => x.nombre).join(" · ")}` : "No hay fragmentos para esta combinación: créalos en «Fragmentos (editar)»."}
         </p>
       </Panel>
 

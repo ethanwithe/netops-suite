@@ -336,6 +336,27 @@ def _download_photos(h: httpx.Client, names: list[str]) -> None:
         list(ex.map(one, todo))
 
 
+def fetch_on_demand(kind: str, name: str) -> Optional[Path]:
+    """Archivo de otro usuario que este equipo no bajó (el administrador ve clientes de todos): se pide a la nube al abrirlo
+    y se guarda aquí. kind = "uploads" | "outputs". Devuelve la ruta o None."""
+    cfg = load_cfg()
+    token = _token(cfg)
+    if not cloud_url() or not token:
+        return None
+    try:
+        with _http(token) as h:
+            r = _call(h, "GET", f"/api/files/{kind}/" + quote(name))
+    except (Offline, NeedLogin):
+        return None
+    if r.status_code != 200 or not r.content:
+        return None
+    dest = (UPLOADS_DIR if kind == "uploads" else OUTPUTS_DIR) / name
+    tmp = dest.with_suffix(dest.suffix + ".part")
+    tmp.write_bytes(r.content)
+    os.replace(tmp, dest)
+    return dest
+
+
 # ------------------------------------------------------------------ aplicar lo que llega de la nube
 def _share_with(db, client_id: str, user_ids: list, tenant_id=None) -> None:
     """Participantes reales del cliente (administrador que ve la contrata completa). Si la cuenta aún no está en este equipo se

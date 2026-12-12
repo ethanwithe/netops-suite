@@ -1,4 +1,5 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import { FileGlyph, FolderGlyph } from "../components/DriveIcons";
 import type { FileKind } from "../components/DriveIcons";
 import { Link, useSearchParams } from "react-router-dom";
@@ -55,6 +56,7 @@ export default function DrivePage() {
   const [sel, setSel] = useState<Set<string>>(new Set());
   useEffect(() => { setSel(new Set()); setSelMode(false); }, [path]);
   const [menu, setMenu] = useState<string | null>(null);
+  const [menuRect, setMenuRect] = useState<DOMRect | null>(null);
   const [moveFile, setMoveFile] = useState<DFile | null>(null);
   const [moveFolder, setMoveFolder] = useState<Folder | null>(null);
   const setView = (v: "list" | "icons") => { setViewS(v); try { localStorage.setItem("netops.drive.view", v); } catch { /* sin almacenamiento */ } };
@@ -67,7 +69,7 @@ export default function DrivePage() {
     catch (e) { setErr(apiErrorMessage(e, "No se pudo abrir la carpeta.")); setData(null); }
   }, [path, qs, versions]);
   useEffect(() => { void load(); }, [load]);
-  useEffect(() => { const h = () => setMenu(null); document.addEventListener("click", h); return () => document.removeEventListener("click", h); }, []);
+  useEffect(() => { const h = () => setMenu(null); document.addEventListener("click", h); window.addEventListener("resize", h); document.addEventListener("scroll", h, true); return () => { document.removeEventListener("click", h); window.removeEventListener("resize", h); document.removeEventListener("scroll", h, true); }; }, []);
 
   const download = async (url: string, name: string, key: string) => {
     setBusy(key);
@@ -174,19 +176,19 @@ export default function DrivePage() {
       {data && data.folders.length > 0 && (
         <div className={view === "icons" ? "grid gap-2" : "space-y-1"} style={view === "icons" ? grid : undefined}>
           {data.folders.map((f) => (
-            <div key={f.path} className={`card relative !p-0 ${view === "icons" ? "min-w-0 overflow-hidden" : "flex items-center"}`}>
+            <div key={f.path} className={`card relative !p-0 ${view === "icons" ? "min-w-0" : "flex items-center"}`}>
               <button className={`flex min-w-0 flex-1 items-center gap-2 p-2 text-left ${view === "icons" ? "w-full flex-col text-center" : ""}`} onClick={() => setPath(f.path)}>
                 <span className="flex flex-none items-center justify-center"><FolderGlyph size={view === "icons" ? Math.round(px * 0.5) : 26} kind={f.group === "papelera" ? "papelera" : f.group?.startsWith("fotos") ? "fotos" : f.group === "escaneos" ? "escaneos" : "folder"} /></span>
                 <span className="min-w-0 max-w-full"><span className={view === "icons" ? "block w-full text-xs font-medium leading-tight [overflow-wrap:anywhere] line-clamp-3" : "block truncate text-sm font-medium"} title={f.name}>{f.name}</span><span className="block text-[11px] text-slate-500">{f.count} {f.unit}</span></span>
               </button>
-              <button className={`px-2 py-1 text-slate-500 hover:text-slate-900 ${view === "icons" ? "absolute right-0 top-0" : ""}`} aria-label="Acciones" onClick={(e) => { e.stopPropagation(); setMenu(menu === f.path ? null : f.path); }}>⋯</button>
+              <button className={`px-2 py-1 text-slate-500 hover:text-slate-900 ${view === "icons" ? "absolute right-0 top-0" : ""}`} aria-label="Acciones" onClick={(e) => { e.stopPropagation(); setMenuRect(e.currentTarget.getBoundingClientRect()); setMenu(menu === f.path ? null : f.path); }}>⋯</button>
               {menu === f.path && (
-                <div className="absolute right-1 top-8 z-20 w-52 rounded border border-slate-200 bg-white py-1 text-sm shadow-lg" onClick={(e) => e.stopPropagation()}>
+                <MenuPortal rect={menuRect} w={208}>
                   <button className="block w-full px-3 py-1.5 text-left hover:bg-slate-100" onClick={() => { setMenu(null); setPath(f.path); }}>Abrir</button>
                   <button className="block w-full px-3 py-1.5 text-left hover:bg-slate-100" onClick={() => { setMenu(null); void download(zipUrl(f.path), `${f.name}.zip`, f.path); }}>Descargar ZIP</button>
                   {isClientLevel && <button className="block w-full px-3 py-1.5 text-left hover:bg-slate-100" onClick={() => { setMenu(null); setMoveFolder(f); }}>Mover a otro mes o año…</button>}
                   {isClientLevel && <button className="block w-full px-3 py-1.5 text-left text-red-600 hover:bg-slate-100" onClick={() => { setMenu(null); delClient(f); }}>Borrar carpeta</button>}
-                </div>
+                </MenuPortal>
               )}
             </div>
           ))}
@@ -201,7 +203,7 @@ export default function DrivePage() {
           {view === "icons" ? (
             <div className="grid gap-2" style={grid}>
               {data.files.map((f) => (
-                <div key={f.name + f.kind + f.url} className="card relative min-w-0 overflow-hidden !p-1.5">
+                <div key={f.name + f.kind + f.url} className="card relative min-w-0 !p-1.5">
                   <button className="block w-full" onClick={() => (selMode ? toggle(f) : setOpen(f))} title={dname(f)}>
                     <span className="flex items-center justify-center overflow-hidden rounded bg-slate-100" style={{ height: px * 0.78 }}>
                       {isImg(f) ? <img src={inl(f)} alt={f.name} loading="lazy" className="h-full w-full object-cover" /> : icon(f, Math.round(px * 0.5))}
@@ -210,8 +212,8 @@ export default function DrivePage() {
                     <span className="block text-[10px] text-slate-400">{KIND[f.kind] || f.kind}{f.older_count ? ` · +${f.older_count} ant.` : ""}</span>
                   </button>
                   {selMode && f.kind !== "datos" && <input type="checkbox" aria-label="Elegir" checked={sel.has(f.name)} onChange={() => toggle(f)} className="absolute left-2 top-2 z-10 h-5 w-5" />}
-                  <button className="absolute right-1 top-1 rounded bg-white/80 px-1.5 text-slate-600 shadow hover:bg-white" aria-label="Acciones" onClick={(e) => { e.stopPropagation(); setMenu(menu === f.url ? null : f.url); }}>⋯</button>
-                  {menu === f.url && <FileMenu f={f} trash={!!data?.trash} onRestore={() => { setMenu(null); void run(() => api.post("/drive/files/restore", { client_id: clientOf(f), names: [f.name] }), "Restaurado."); }} onPurge={() => { setMenu(null); if (window.confirm("¿Eliminar para siempre? No se puede deshacer.")) void run(() => api.post("/drive/files/purge", { client_id: clientOf(f), names: [f.name] }), "Eliminado para siempre."); }} onOpen={() => { setMenu(null); setOpen(f); }} onDl={(fmt) => { setMenu(null); void downloadFile(f, fmt); }} onMove={() => { setMenu(null); setMoveFile(f); }} onDel={() => { setMenu(null); delFile(f); }} />}
+                  <button className="absolute right-1 top-1 rounded bg-white/80 px-1.5 text-slate-600 shadow hover:bg-white" aria-label="Acciones" onClick={(e) => { e.stopPropagation(); setMenuRect(e.currentTarget.getBoundingClientRect()); setMenu(menu === f.url ? null : f.url); }}>⋯</button>
+                  {menu === f.url && <FileMenu rect={menuRect} f={f} trash={!!data?.trash} onRestore={() => { setMenu(null); void run(() => api.post("/drive/files/restore", { client_id: clientOf(f), names: [f.name] }), "Restaurado."); }} onPurge={() => { setMenu(null); if (window.confirm("¿Eliminar para siempre? No se puede deshacer.")) void run(() => api.post("/drive/files/purge", { client_id: clientOf(f), names: [f.name] }), "Eliminado para siempre."); }} onOpen={() => { setMenu(null); setOpen(f); }} onDl={(fmt) => { setMenu(null); void downloadFile(f, fmt); }} onMove={() => { setMenu(null); setMoveFile(f); }} onDel={() => { setMenu(null); delFile(f); }} />}
                 </div>
               ))}
             </div>
@@ -235,8 +237,8 @@ export default function DrivePage() {
                         <option value="">⬇ Descargar…</option><option value="txt">TXT</option><option value="docx">Word</option><option value="xlsx">Excel</option>
                       </select>
                     )}
-                    <button className="px-2 py-1 text-slate-500 hover:text-slate-900" aria-label="Acciones" onClick={(e) => { e.stopPropagation(); setMenu(menu === f.url ? null : f.url); }}>⋯</button>
-                    {menu === f.url && <FileMenu f={f} trash={!!data?.trash} onRestore={() => { setMenu(null); void run(() => api.post("/drive/files/restore", { client_id: clientOf(f), names: [f.name] }), "Restaurado."); }} onPurge={() => { setMenu(null); if (window.confirm("¿Eliminar para siempre? No se puede deshacer.")) void run(() => api.post("/drive/files/purge", { client_id: clientOf(f), names: [f.name] }), "Eliminado para siempre."); }} onOpen={() => { setMenu(null); setOpen(f); }} onDl={(fmt) => { setMenu(null); void downloadFile(f, fmt); }} onMove={() => { setMenu(null); setMoveFile(f); }} onDel={() => { setMenu(null); delFile(f); }} />}
+                    <button className="px-2 py-1 text-slate-500 hover:text-slate-900" aria-label="Acciones" onClick={(e) => { e.stopPropagation(); setMenuRect(e.currentTarget.getBoundingClientRect()); setMenu(menu === f.url ? null : f.url); }}>⋯</button>
+                    {menu === f.url && <FileMenu rect={menuRect} f={f} trash={!!data?.trash} onRestore={() => { setMenu(null); void run(() => api.post("/drive/files/restore", { client_id: clientOf(f), names: [f.name] }), "Restaurado."); }} onPurge={() => { setMenu(null); if (window.confirm("¿Eliminar para siempre? No se puede deshacer.")) void run(() => api.post("/drive/files/purge", { client_id: clientOf(f), names: [f.name] }), "Eliminado para siempre."); }} onOpen={() => { setMenu(null); setOpen(f); }} onDl={(fmt) => { setMenu(null); void downloadFile(f, fmt); }} onMove={() => { setMenu(null); setMoveFile(f); }} onDel={() => { setMenu(null); delFile(f); }} />}
                   </div>
                   {f.older?.map((o) => (
                     <div key={o.name} className="ml-6 flex items-center justify-between rounded bg-slate-50 px-2 py-1 text-xs">
@@ -264,11 +266,11 @@ export default function DrivePage() {
   );
 }
 
-function FileMenu({ f, trash, onRestore, onPurge, onOpen, onDl, onMove, onDel }: { f: DFile; trash: boolean; onRestore: () => void; onPurge: () => void; onOpen: () => void; onDl: (fmt?: string) => void; onMove: () => void; onDel: () => void }) {
+function FileMenu({ rect, f, trash, onRestore, onPurge, onOpen, onDl, onMove, onDel }: { rect: DOMRect | null; f: DFile; trash: boolean; onRestore: () => void; onPurge: () => void; onOpen: () => void; onDl: (fmt?: string) => void; onMove: () => void; onDel: () => void }) {
   const movable = f.kind !== "foto" && f.kind !== "datos" && !trash;
   const row = "block w-full px-3 py-1.5 text-left hover:bg-slate-100";
   return (
-    <div className="pop-solid absolute right-1 top-8 z-20 w-56 rounded border border-slate-200 bg-white py-1 text-sm shadow-lg" onClick={(e) => e.stopPropagation()}>
+    <MenuPortal rect={rect} w={224}>
       <button className={row} onClick={onOpen}>Abrir</button>
       {f.kind === "datos"
         ? <>{[["txt", "TXT"], ["docx", "Word"], ["xlsx", "Excel"]].map(([k, l]) => <button key={k} className={row} onClick={() => onDl(k)}>Descargar como {l}</button>)}</>
@@ -277,7 +279,7 @@ function FileMenu({ f, trash, onRestore, onPurge, onOpen, onDl, onMove, onDel }:
       {trash && <button className={row} onClick={onRestore}>↩ Restaurar</button>}
       {trash && <button className={`${row} text-red-600`} onClick={onPurge}>Eliminar para siempre</button>}
       {!trash && f.kind !== "datos" && <button className={`${row} text-red-600`} onClick={onDel}>🗑 Enviar a la papelera</button>}
-    </div>
+    </MenuPortal>
   );
 }
 
@@ -369,5 +371,21 @@ function MoveFolderDialog({ name, onClose, onDone }: { name: string; onClose: ()
       <p className="text-[11px] text-slate-500">Cambia la fecha del cliente: la carpeta pasa a ese año y mes.</p>
       <div className="flex justify-end gap-2"><button className="btn-secondary" onClick={onClose}>Cancelar</button><button className="btn-primary" onClick={() => onDone(y, m)}>Mover</button></div>
     </Sheet>
+  );
+}
+
+/** Menú de «⋯» fuera de la tarjeta (en el documento): ninguna tarjeta ni contenedor lo corta, y se abre hacia arriba si abajo no cabe. */
+function MenuPortal({ rect, w, children }: { rect: DOMRect | null; w: number; children: React.ReactNode }) {
+  if (typeof document === "undefined") return null;
+  const vw = window.innerWidth, vh = window.innerHeight;
+  const left = Math.max(8, Math.min((rect?.right ?? vw) - w, vw - w - 8));
+  const below = rect ? vh - rect.bottom - 8 : vh / 2;
+  const up = !!rect && below < 260 && rect.top > below;
+  const style: React.CSSProperties = up
+    ? { left, bottom: vh - (rect?.top ?? 0) + 4, width: w, maxHeight: Math.max(160, (rect?.top ?? 0) - 12) }
+    : { left, top: (rect?.bottom ?? 0) + 4, width: w, maxHeight: Math.max(160, below) };
+  return createPortal(
+    <div className="pop-solid fixed z-[95] overflow-y-auto rounded border border-slate-200 bg-white py-1 text-sm shadow-lg" style={style} onClick={(e) => e.stopPropagation()}>{children}</div>,
+    document.body,
   );
 }

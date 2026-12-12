@@ -28,7 +28,7 @@ def _ckey(user) -> str:
 def _cfg(db: Session, user) -> dict:
     row = db.get(models.AppSetting, _ckey(user))
     v = dict(row.value or {}) if row and isinstance(row.value, dict) else {}
-    v.setdefault("labels", {}); v.setdefault("custom", []); v.setdefault("modelos", {}); v.setdefault("hidden", []); v.setdefault("opciones", {})
+    v.setdefault("labels", {}); v.setdefault("custom", []); v.setdefault("modelos", {}); v.setdefault("hidden", []); v.setdefault("opciones", {}); v.setdefault("servicios", {})
     return v
 
 
@@ -45,7 +45,14 @@ def _catalog(db: Session, user) -> dict:
     v = _cfg(db, user)
     marcas = [{"key": k, "label": v["labels"].get(k) or d["label"], "custom": False} for k, d in VENDORS.items() if k not in v["hidden"]]
     marcas += [{"key": c["key"], "label": v["labels"].get(c["key"]) or c["label"], "custom": True} for c in v["custom"]]
-    return {"marcas": marcas, "modelos": v["modelos"], "opciones": v["opciones"]}
+    # servicios de cada marca: los que se le agregaron + los que ya usan sus fragmentos
+    sv = {k: list(x) for k, x in v["servicios"].items()}
+    for f in db.query(models.TemplateFragment).all():
+        lst = sv.setdefault(f.marca, [])
+        for c in f.servicios or []:
+            if c not in lst:
+                lst.append(c)
+    return {"marcas": marcas, "modelos": v["modelos"], "opciones": v["opciones"], "servicios": sv}
 
 
 @router.get("/catalog")
@@ -222,6 +229,25 @@ async def apply_template_ws(websocket: WebSocket, db: Session = Depends(get_db),
 
     await run_streaming(websocket, blocking)
     await websocket.close()
+
+
+class ServiciosIn(_BM):
+    marca: str
+    servicios: list[str]
+
+
+@router.put("/catalog/servicios")
+def put_servicios(p: ServiciosIn, user: models.User = Depends(current_user), db: Session = Depends(get_db)):
+    """Servicios de una marca (cada marca tiene los suyos). No se puede quitar uno que sus fragmentos ya usan."""
+    usados = {c for f in db.query(models.TemplateFragment).filter(models.TemplateFragment.marca == p.marca).all() for c in (f.servicios or [])}
+    nuevo = list(dict.fromkeys(c for c in p.servicios if c))
+    falta = usados - set(nuevo)
+    if falta:
+        raise HTTPException(400, "Esa marca tiene plantillas (fragmentos) que usan ese servicio: bórralas o cámbiales el servicio primero.")
+    v = _cfg(db, user)
+    v["servicios"] = {**v["servicios"], p.marca: nuevo}
+    _save_cfg(db, user, v)
+    return _catalog(db, user)
 
 
 class OpcionIn(_BM):

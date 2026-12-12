@@ -67,3 +67,15 @@ def test_catalogo_plantillas(client):
     assert client.delete("/api/services/svc_tmp").status_code == 400
     client.delete("/api/templates/fragments/" + fr["id"])
     assert client.delete("/api/services/svc_tmp").status_code == 200
+
+
+def test_servicios_por_marca(client):
+    client.post("/api/services", json={"clave": "svc_m1", "etiqueta": "M1"})
+    client.put("/api/templates/catalog/marca", json={"label": "Marca Prueba"})
+    m = "marca_prueba"
+    cat = client.put("/api/templates/catalog/servicios", json={"marca": m, "servicios": ["svc_m1"]}).json()
+    assert cat["servicios"][m] == ["svc_m1"] and "svc_m1" not in cat["servicios"].get("cisco_ios", [])
+    fr = client.post("/api/templates/fragments", json={"nombre": "H", "marca": m, "servicios": ["svc_m1"], "texto": "x"}).json()
+    assert client.put("/api/templates/catalog/servicios", json={"marca": m, "servicios": []}).status_code == 400
+    client.delete("/api/templates/fragments/" + fr["id"])
+    assert client.put("/api/templates/catalog/servicios", json={"marca": m, "servicios": []}).json()["servicios"][m] == []

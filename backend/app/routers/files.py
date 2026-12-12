@@ -35,6 +35,18 @@ def _safe_output(name: str) -> str:
     return n
 
 
+def _from_cloud(kind: str, name: str):
+    """En el escritorio, un archivo que no está aquí (p. ej. de otro usuario) se trae de la nube al abrirlo."""
+    from app.routers.local_tools import DESKTOP
+    if not DESKTOP:
+        return None
+    try:
+        from app.services import cloud_sync
+        return cloud_sync.fetch_on_demand(kind, name)
+    except Exception:  # noqa: BLE001
+        return None
+
+
 @router.post("/upload")
 async def upload_file(file: UploadFile = File(...)):
     ext = Path(file.filename or "").suffix.lower()
@@ -55,6 +67,8 @@ def get_upload(filename: str):
     filename = _safe(filename)
     path = filestore.ensure_upload(filename)
     if not path.is_file():
+        path = _from_cloud("uploads", filename) or path
+    if not path.is_file():
         raise HTTPException(404, "Archivo no encontrado.")
     # el nombre es un uuid y el contenido nunca cambia: el navegador la guarda y no vuelve a pedirla (antes: no-store)
     return FileResponse(str(path), headers={"Cache-Control": "private, max-age=604800, immutable"})
@@ -64,6 +78,8 @@ def get_upload(filename: str):
 def get_output(filename: str, inline: bool = False):
     filename = _safe_output(filename)
     path = filestore.ensure_output(filename) or (OUTPUTS_DIR / filename)
+    if not path.is_file():
+        path = _from_cloud("outputs", filename) or path
     if not path.is_file():
         raise HTTPException(404, "Archivo no encontrado.")
     ext = filename.lower().rsplit(".", 1)[-1]
