@@ -206,6 +206,12 @@ function GraficaInner({ info, options, remote, reload }: { info: OptionInfo; opt
       // También queda en los reportes del cliente (para la carpeta del cliente)
       if ((fields.sot ?? "").trim()) void attachFile(fields.sot, "grafica", `${tpl.label} (${kind.toUpperCase()})`, `${baseName}.${kind}`, r.data as Blob).catch(() => undefined);
       setTimeout(() => URL.revokeObjectURL(url), 5000);
+      // Junto al PPTX se guarda su PDF: Archivos lo usa para mostrar la gráfica completa (el visor de PowerPoint no dibuja todo)
+      if (kind === "pptx" && (fields.sot ?? "").trim()) {
+        void api.post("/diagrams/pdf", { doc: resolveDoc(doc, fields), filename: baseName }, { responseType: "blob" })
+          .then((pr) => attachFile(fields.sot, "grafica", `${tpl.label} (PDF)`, `${baseName}.pdf`, pr.data as Blob))
+          .catch(() => undefined);
+      }
     } catch (e) {
       // con responseType "blob" el mensaje del servidor llega dentro de un Blob: se lee para mostrarlo
       let err: unknown = e;

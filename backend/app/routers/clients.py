@@ -11,6 +11,7 @@ import json
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from pydantic import BaseModel, Field
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from app import models, schemas
@@ -436,7 +437,7 @@ def _pack_sources(db: Session, row: models.Client):
         if r.get("tipo") == "carpeta" or not r.get("filename"):
             continue
         latest[(r.get("tipo") or "", r.get("nombre") or "")] = r
-    wss = db.query(models.UserWorkspace).filter(models.UserWorkspace.client_id == row.id, models.UserWorkspace.key.like("foto:%")).all()
+    wss = db.query(models.UserWorkspace).filter(models.UserWorkspace.client_id == row.id, or_(models.UserWorkspace.key.like("foto:%"), models.UserWorkspace.key == "pj", models.UserWorkspace.key.like("pj:%"))).all()
     return list(latest.values()), wss
 
 

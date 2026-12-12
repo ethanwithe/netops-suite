@@ -3,6 +3,7 @@ import { FileGlyph, FolderGlyph } from "../components/DriveIcons";
 import type { FileKind } from "../components/DriveIcons";
 import { Link, useSearchParams } from "react-router-dom";
 import { api, apiErrorMessage } from "../api/client";
+import PdfView from "../components/PdfView";
 import OfficeView from "../components/OfficeView";
 import Spinner from "../components/Spinner";
 import { can, useAuth } from "../store/auth";
@@ -111,7 +112,7 @@ export default function DrivePage() {
   const last = data?.crumbs[data.crumbs.length - 1];
   const isClientLevel = data?.level === "c";
   const images = useMemo(() => (data?.files || []).filter(isImg), [data]);
-  const grid = { gridTemplateColumns: `repeat(auto-fill, minmax(${px}px, 1fr))` };
+  const grid = { gridTemplateColumns: `repeat(auto-fill, minmax(min(${px}px, 100%), 1fr))` };
 
   return (
     <div className="space-y-2">
@@ -173,10 +174,10 @@ export default function DrivePage() {
       {data && data.folders.length > 0 && (
         <div className={view === "icons" ? "grid gap-2" : "space-y-1"} style={view === "icons" ? grid : undefined}>
           {data.folders.map((f) => (
-            <div key={f.path} className={`card relative !p-0 ${view === "icons" ? "" : "flex items-center"}`}>
-              <button className={`flex min-w-0 flex-1 items-center gap-2 p-2 text-left ${view === "icons" ? "flex-col text-center" : ""}`} onClick={() => setPath(f.path)}>
+            <div key={f.path} className={`card relative !p-0 ${view === "icons" ? "min-w-0 overflow-hidden" : "flex items-center"}`}>
+              <button className={`flex min-w-0 flex-1 items-center gap-2 p-2 text-left ${view === "icons" ? "w-full flex-col text-center" : ""}`} onClick={() => setPath(f.path)}>
                 <span className="flex flex-none items-center justify-center"><FolderGlyph size={view === "icons" ? Math.round(px * 0.5) : 26} kind={f.group === "papelera" ? "papelera" : f.group?.startsWith("fotos") ? "fotos" : f.group === "escaneos" ? "escaneos" : "folder"} /></span>
-                <span className="min-w-0 max-w-full"><span className="block truncate text-sm font-medium">{f.name}</span><span className="block text-[11px] text-slate-500">{f.count} {f.unit}</span></span>
+                <span className="min-w-0 max-w-full"><span className={view === "icons" ? "block w-full text-xs font-medium leading-tight [overflow-wrap:anywhere] line-clamp-3" : "block truncate text-sm font-medium"} title={f.name}>{f.name}</span><span className="block text-[11px] text-slate-500">{f.count} {f.unit}</span></span>
               </button>
               <button className={`px-2 py-1 text-slate-500 hover:text-slate-900 ${view === "icons" ? "absolute right-0 top-0" : ""}`} aria-label="Acciones" onClick={(e) => { e.stopPropagation(); setMenu(menu === f.path ? null : f.path); }}>⋯</button>
               {menu === f.path && (
@@ -200,12 +201,12 @@ export default function DrivePage() {
           {view === "icons" ? (
             <div className="grid gap-2" style={grid}>
               {data.files.map((f) => (
-                <div key={f.name + f.kind + f.url} className="card relative !p-1.5">
+                <div key={f.name + f.kind + f.url} className="card relative min-w-0 overflow-hidden !p-1.5">
                   <button className="block w-full" onClick={() => (selMode ? toggle(f) : setOpen(f))} title={dname(f)}>
                     <span className="flex items-center justify-center overflow-hidden rounded bg-slate-100" style={{ height: px * 0.78 }}>
                       {isImg(f) ? <img src={inl(f)} alt={f.name} loading="lazy" className="h-full w-full object-cover" /> : icon(f, Math.round(px * 0.5))}
                     </span>
-                    <span className="mt-1 block truncate text-xs">{shown(f)}</span>
+                    <span className="mt-1 block w-full text-xs leading-tight [overflow-wrap:anywhere] line-clamp-2">{shown(f)}</span>
                     <span className="block text-[10px] text-slate-400">{KIND[f.kind] || f.kind}{f.older_count ? ` · +${f.older_count} ant.` : ""}</span>
                   </button>
                   {selMode && f.kind !== "datos" && <input type="checkbox" aria-label="Elegir" checked={sel.has(f.name)} onChange={() => toggle(f)} className="absolute left-2 top-2 z-10 h-5 w-5" />}
@@ -256,7 +257,7 @@ export default function DrivePage() {
         </>
       )}
 
-      {open && <Viewer f={open} list={images} onOpen={setOpen} onClose={() => setOpen(null)} onDownload={(fmt) => downloadFile(open, fmt)} />}
+      {open && <Viewer f={open} list={images} all={data?.files || []} onOpen={setOpen} onClose={() => setOpen(null)} onDownload={(fmt) => downloadFile(open, fmt)} />}
       {moveFile && <MoveFileDialog f={moveFile} fromId={clientOf(moveFile)} onClose={() => setMoveFile(null)} onDone={(to) => { const f = moveFile; setMoveFile(null); void run(() => api.post("/drive/file/move", { client_id: clientOf(f), name: f.name, to_client_id: to }), "Archivo movido."); }} />}
       {moveFolder && <MoveFolderDialog name={moveFolder.name} onClose={() => setMoveFolder(null)} onDone={(y, m) => { const id = moveFolder.key; setMoveFolder(null); void run(() => api.post(`/drive/client/${id}/move`, { year: y, month: m }), "Carpeta movida."); }} />}
     </div>
@@ -281,8 +282,12 @@ function FileMenu({ f, trash, onRestore, onPurge, onOpen, onDl, onMove, onDel }:
 }
 
 /** Vista previa: imágenes (con ◀ ▶) y PDF se ven directo; Word, Excel, PowerPoint, texto y ZIP se abren como página de lectura. */
-function Viewer({ f, list, onOpen, onClose, onDownload }: { f: DFile; list: DFile[]; onOpen: (f: DFile) => void; onClose: () => void; onDownload: (fmt?: string) => void }) {
+function Viewer({ f, list, all, onOpen, onClose, onDownload }: { f: DFile; list: DFile[]; all: DFile[]; onOpen: (f: DFile) => void; onClose: () => void; onDownload: (fmt?: string) => void }) {
   const [dfmt, setDfmt] = useState("txt");
+  const narrow = typeof window !== "undefined" && (window.matchMedia("(max-width: 900px)").matches || window.matchMedia("(pointer: coarse)").matches);
+  // Un PPTX de gráfica con su PDF al lado: se muestra el PDF (fiel al original)
+  const stem = f.name.replace(/\.pptx$/i, "");
+  const twin = ext(f.name) === "pptx" ? all.find((x) => isPdf(x) && x.name.replace(/\.pdf$/i, "") === stem) : undefined;
   const idx = list.findIndex((x) => x.url === f.url);
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
@@ -308,8 +313,9 @@ function Viewer({ f, list, onOpen, onClose, onDownload }: { f: DFile; list: DFil
       </div>
       <div className="relative flex min-h-0 flex-1 items-center justify-center p-2" onClick={(e) => e.stopPropagation()}>
         {isImg(f) && <img src={inl(f)} alt={f.name} className="max-h-full max-w-full object-contain" />}
-        {isPdf(f) && <iframe src={inl(f)} title={f.name} className="h-full w-full max-w-4xl rounded bg-white" />}
-        {!isImg(f) && !isPdf(f) && (officeKind(f)
+        {twin && (narrow ? <PdfView key={twin.url} url={inl(twin)} name={f.name} fallback={inl(twin)} /> : <iframe src={inl(twin)} title={f.name} className="h-full w-full max-w-4xl rounded bg-white" />)}
+        {isPdf(f) && (narrow ? <PdfView key={f.url} url={inl(f)} name={f.name} fallback={inl(f)} /> : <iframe src={inl(f)} title={f.name} className="h-full w-full max-w-4xl rounded bg-white" />)}
+        {!isImg(f) && !isPdf(f) && !twin && (officeKind(f)
           ? <OfficeView key={f.url} url={f.url} kind={officeKind(f)!} name={f.name} fallback={previewUrl(f)} />
           : <iframe src={previewUrl(f)} title={f.name} sandbox="" className="h-full w-full max-w-4xl rounded bg-white" />)}
         {idx > 0 && <button className="absolute left-2 top-1/2 -translate-y-1/2 rounded-full bg-white/20 px-3 py-2 text-2xl text-white" onClick={() => onOpen(list[idx - 1])} aria-label="Anterior">‹</button>}

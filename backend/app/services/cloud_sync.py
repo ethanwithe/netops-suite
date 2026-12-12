@@ -72,9 +72,20 @@ def load_cfg() -> dict:
             return {}
 
 
-def save_cfg(cfg: dict) -> None:
+def save_cfg(cfg: dict, *, set_pause: bool = False) -> None:
+    """Guarda la configuración. «paused» solo lo cambia el interruptor (set_pause): un ciclo en curso con una copia vieja
+    no debe volver a pausar ni a reanudar la sincronización al guardar sus cursores."""
     with _cfg_lock:
         p = _cfg_path()
+        if not set_pause:
+            try:
+                cur = json.loads(p.read_text("utf-8"))
+            except (OSError, ValueError):
+                cur = {}
+            if "paused" in cur:
+                cfg["paused"] = cur["paused"]
+            else:
+                cfg.pop("paused", None)
         tmp = p.with_suffix(".tmp")
         tmp.write_text(json.dumps(cfg), "utf-8")
         try:
@@ -983,7 +994,7 @@ def set_paused(paused: bool) -> dict:
     """Interruptor de la barra: apagado = no se sincroniza solo; encendido = sincroniza ya y sigue en automático."""
     cfg = load_cfg()
     cfg["paused"] = bool(paused)
-    save_cfg(cfg)
+    save_cfg(cfg, set_pause=True)
     if paused:
         _set(state="paused")
         return dict(STATE)

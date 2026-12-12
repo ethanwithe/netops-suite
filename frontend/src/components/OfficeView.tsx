@@ -22,6 +22,12 @@ export default function OfficeView({ url, kind, name, fallback }: { url: string;
           breakPages: true, renderHeaders: true, renderFooters: true, renderFootnotes: true, renderEndnotes: true,
           useBase64URL: true, experimental: true, trimXmlDeclaration: true,
         });
+        // En celular la hoja (A4 ≈ 794 px) es más ancha que la pantalla: se reduce para verla entera
+        const page = el.querySelector("section.docx") as HTMLElement | null;
+        const wrap = el.parentElement;
+        if (page && wrap && page.offsetWidth > wrap.clientWidth - 8) {
+          (el.style as CSSStyleDeclaration & { zoom: string }).zoom = String((wrap.clientWidth - 8) / page.offsetWidth);
+        }
       } else {
         const { init } = await import("pptx-preview");
         const w = Math.max(320, Math.min(1100, el.clientWidth - 16));
