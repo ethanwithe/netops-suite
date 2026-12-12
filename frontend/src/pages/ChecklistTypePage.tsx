@@ -127,6 +127,7 @@ function Inner({ type }: { type: CkType }) {
     key: `checklist:${type.id}`, label: `CheckList · ${type.nombre}`, sot: s.sot, nombre: s.cliente, fecha: s.fecha,
     state: wsState,
     clear: clearAll,
+    setClient: (c) => setS((p) => ({ ...p, sot: c.sot, cliente: c.nombre || p.cliente })),
     clientData: { sot: s.sot, nombre: s.cliente, fecha: s.fecha, cid: s.cid, datos: datosSot },
     apply: (saved) => {
       const { logo: lg, ...rest } = (saved ?? {}) as Record<string, unknown>;

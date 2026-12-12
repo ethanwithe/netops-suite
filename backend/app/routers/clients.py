@@ -360,6 +360,13 @@ def restore_client(client_id: str, user: models.User = Depends(current_user), db
     return ca.client_out(db, row, user.id)
 
 
+@router.post("/similar")
+def similar_clients(payload: schemas.ClientSimilarIn, user: models.User = Depends(current_user), db: Session = Depends(get_db)):
+    """¿Ya hay un cliente mío que parece el mismo (coinciden 2 de: SOT, nombre, CID, proyecto)?"""
+    from app.services import client_match
+    return client_match.similar(db, user, norm_sot(payload.sot), payload.nombre, payload.cid, payload.proy)
+
+
 @router.post("/sync")
 def sync_client(payload: schemas.ClientSync, request: Request, user: models.User = Depends(current_user), db: Session = Depends(get_db)):
     """

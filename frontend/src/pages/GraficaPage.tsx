@@ -186,6 +186,7 @@ function GraficaInner({ info, options, remote, reload }: { info: OptionInfo; opt
     key: `grafica:${tpl.id}`, label: `Gráfica · ${tpl.label}`, sot: fields.sot ?? "", nombre: fields.cliente, fecha: toISODate(fields.fecha ?? ""),
     state: wsState,
     clear: () => clearAll(),
+    setClient: (c) => { setField("sot", c.sot); if (c.nombre) setField("cliente", c.nombre); },
     clientData: { sot: fields.sot ?? "", nombre: fields.cliente ?? "", fecha: fields.fecha ?? "", cid: fields.cid ?? "", proy: fields.proyecto ?? "", contrata: fields.empresa ?? "", datos },
     apply: (saved: Saved) => { setData({ fields: saved?.fields ?? {}, doc: saved?.doc ?? null, groups: saved?.groups }); hist.clear(); },
     fill: (c) => fromClient(c, true),
