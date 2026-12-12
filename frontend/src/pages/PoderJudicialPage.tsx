@@ -87,7 +87,6 @@ export default function PoderJudicialPage({ winId, nombre, logoScope = "pj", onC
     key: winId ? `pj:${winId}` : "pj", label: nombre ? `Poder Judicial · ${nombre}` : "Poder Judicial", sot: f.sot, nombre: f.sede,
     state: wsState,
     clear: () => { setF({ ...INITIAL }); setResult(null); setError(null); },
-    setClient: (c) => setF((p) => ({ ...p, sot: c.sot, sede: c.nombre || p.sede })),
     clientData: { sot: f.sot, nombre: f.sede },
     apply: (saved) => {
       const { logo: lg, ...rest } = (saved ?? {}) as Record<string, unknown>;

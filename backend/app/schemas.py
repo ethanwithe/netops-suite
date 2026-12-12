@@ -344,13 +344,6 @@ class ClientSync(BaseModel):
     reporte: Optional[Dict[str, Any]] = None  # {tipo, nombre, filename, url}
 
 
-class ClientSimilarIn(BaseModel):
-    sot: str
-    nombre: str = ""
-    cid: str = ""
-    proy: str = ""
-
-
 class ClientYearIn(BaseModel):
     year: int
 

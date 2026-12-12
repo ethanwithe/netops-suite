@@ -254,6 +254,54 @@ def all_clients(user_id: str = "", month: str = "", year: int | None = None, q: 
     return rows
 
 
+@router.get("/clients/duplicates")
+def duplicate_clients(actor: models.User = Depends(admin_user), db: Session = Depends(get_db)):
+    """Clientes (de todos los usuarios) que parecen repetidos: coinciden en 2 o más de SOT, nombre, CID y proyecto."""
+    from app.services import client_match
+    rows = all_clients(actor=actor, db=db)
+    return client_match.grupos(rows)
+
+
+class ClientEditIn(BaseModel):
+    sot: str
+    nombre: str = ""
+    cid: str = ""
+    proy: str = ""
+    contrata: str = ""
+
+
+@router.put("/clients/{client_id}")
+def edit_client(client_id: str, p: ClientEditIn, actor: models.User = Depends(admin_user), db: Session = Depends(get_db)):
+    c = _client_of(db, actor, client_id)
+    if not c:
+        raise HTTPException(404, "El cliente no existe.")
+    sot = re.sub(r"^\s*SOT\s*[-_:.#]*\s*", "", p.sot, flags=re.I).strip()
+    if not sot:
+        raise HTTPException(400, "La SOT es obligatoria.")
+    if sot != c.sot:
+        mine = set(ca.participant_ids(db, c.id))
+        for o in db.query(models.Client).filter(models.Client.sot == sot, models.Client.id != c.id, models.Client.deleted_at.is_(None)).all():
+            if mine & set(ca.participant_ids(db, o.id)):
+                raise HTTPException(409, f"Ya existe otro cliente con la SOT {sot} para los mismos usuarios: usa «Unir».")
+    c.sot, c.nombre, c.cid, c.proy, c.contrata = sot, p.nombre.strip(), p.cid.strip(), p.proy.strip(), p.contrata.strip()
+    c.updated_at = dt.datetime.utcnow()
+    db.commit()
+    log_activity(db, actor, "cliente_editado", f"SOT {sot} (desde repetidos)", c.id)
+    return ca.client_out(db, c)
+
+
+@router.delete("/clients/{client_id}")
+def trash_client(client_id: str, actor: models.User = Depends(admin_user), db: Session = Depends(get_db)):
+    """A la papelera (se puede recuperar)."""
+    c = _client_of(db, actor, client_id)
+    if not c:
+        raise HTTPException(404, "El cliente no existe.")
+    c.deleted_at, c.deleted_by = dt.datetime.utcnow(), actor.username
+    db.commit()
+    log_activity(db, actor, "cliente_a_papelera", f"SOT {c.sot}", c.id)
+    return {"ok": True}
+
+
 def _client_of(db: Session, actor: models.User, client_id: str):
     c = db.get(models.Client, client_id)
     if c and _tenant_of(actor) is not None:

@@ -225,8 +225,9 @@ async def apply_template_ws(websocket: WebSocket, db: Session = Depends(get_db),
 
 
 class OpcionIn(_BM):
-    d: str          # descripción (solo para identificar en la lista)
-    v: str          # lo que se escribe en la variable
+    d: str = ""                 # descripción (solo para identificarla en la lista)
+    vs: list[str] = []          # sub-opciones: lo que se escribe en la variable al elegir una
+    v: str = ""                 # (formato anterior: un solo valor)
 
 
 class OpcionesIn(_BM):
@@ -240,7 +241,11 @@ def put_opciones(p: OpcionesIn, user: models.User = Depends(current_user), db: S
     var = p.variable.strip()[:80]
     if not var:
         raise HTTPException(400, "Falta la variable.")
-    lst = [{"d": o.d.strip()[:120], "v": o.v.strip()[:500]} for o in p.opciones if o.v.strip()]
+    lst = []
+    for o in p.opciones:
+        vs = [x.strip()[:500] for x in (o.vs or ([o.v] if o.v else [])) if x.strip()]
+        if o.d.strip() or vs:
+            lst.append({"d": o.d.strip()[:120], "vs": vs})
     v = _cfg(db, user)
     ops = {k: x for k, x in v["opciones"].items() if k != var}
     if lst:

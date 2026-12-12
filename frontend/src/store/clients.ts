@@ -4,7 +4,6 @@ import { api } from "../api/client";
 import { useAutosave } from "./autosave";
 import { expandDatos } from "./clientLink";
 import { localClients } from "../sync/engine";
-import { resolveClient } from "./clientGuard";
 
 export interface ClientRecord {
   id: string;
@@ -66,11 +65,7 @@ export const restoreClient = (id: string) => api.put(`/clients/${id}/restore`);
 export interface SyncInput extends ClientInput {
   reporte?: { tipo?: string; nombre?: string; filename?: string; url?: string };
 }
-export async function syncClient(c: SyncInput): Promise<ClientRecord> {
-  const g = await resolveClient(c);          // ¿ya existe uno parecido? (evita clientes dobles)
-  if (!g) throw new Error("Cliente sin confirmar");
-  return (await api.post<ClientRecord>("/clients/sync", g)).data;
-}
+export const syncClient = (c: SyncInput) => api.post<ClientRecord>("/clients/sync", c).then((r) => r.data);
 
 /** Carpeta del cliente (ZIP con PDF de fotos, fotos, CheckList y gráficas); cada vez que se arma es una versión nueva. */
 export const packageStatus = (id: string) => api.get<{ version: number; stale: boolean; built: string }>(`/clients/${id}/package-status`).then((r) => r.data);
