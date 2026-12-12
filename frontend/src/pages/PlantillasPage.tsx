@@ -12,7 +12,8 @@ import type { Fragment, Service, Vendor } from "../types";
 type Tab = "generar" | "crud";
 const MEM = { persist: false } as const;
 
-interface Catalog { marcas: (Vendor & { custom?: boolean })[]; modelos: Record<string, string[]> }
+interface Opcion { d: string; v: string }
+interface Catalog { marcas: (Vendor & { custom?: boolean })[]; modelos: Record<string, string[]>; opciones?: Record<string, Opcion[]> }
 const splitModels = (s: string) => (s || "").split(",").map((x) => x.trim()).filter(Boolean);
 
 export default function PlantillasPage() {
@@ -38,7 +39,7 @@ export default function PlantillasPage() {
       </div>
 
       {tab === "generar" ? (
-        <GenerarPlantilla cat={cat} services={services} />
+        <GenerarPlantilla cat={cat} setCat={setCat} services={services} />
       ) : (
         <FragmentsCrud cat={cat} setCat={setCat} services={services} setServices={setServices} />
       )}
@@ -101,7 +102,7 @@ function FragmentsCrud({ cat, setCat, services, setServices }:
     if (r) setCat(r.data);
   }
   async function delMarca() {
-    if (!confirm(`¿Quitar la marca '${marcaObj?.label}'?`)) return;
+    if (!confirm(`¿Eliminar la marca '${marcaObj?.label}'? (Si tiene plantillas configuradas no se podrá).`)) return;
     const r = await guard(() => api.delete(`/templates/catalog/marca/${marca}`));
     if (r) { setCat(r.data); setMarca(""); newFrag(); }
   }
@@ -140,6 +141,11 @@ function FragmentsCrud({ cat, setCat, services, setServices }:
     const r = await guard(() => api.post("/services", { clave, etiqueta: et }));
     if (r) setServices((p) => [...p, r.data]);
   }
+  async function delServicio(s: Service) {
+    if (!confirm(`¿Eliminar el servicio '${s.etiqueta}'?`)) return;
+    const r = await guard(() => api.delete(`/services/${s.clave}`));
+    if (r) { setServices((p) => p.filter((x) => x.clave !== s.clave)); setDraft((d) => ({ ...d, servSel: d.servSel.filter((x) => x !== s.clave) })); }
+  }
   async function renameServicio(s: Service) {
     const et = await ask("Nuevo nombre del servicio:", s.etiqueta);
     if (!et || et === s.etiqueta) return;
@@ -177,7 +183,7 @@ function FragmentsCrud({ cat, setCat, services, setServices }:
           <div className="mt-1 flex gap-3 text-xs">
             <button className="text-brand-600 underline" onClick={renameMarca}>Cambiar nombre</button>
             <button className="text-brand-600 underline" onClick={addMarca}>+ Agregar marca</button>
-            {marcaObj?.custom && <button className="text-red-600 underline" onClick={delMarca}>Quitar</button>}
+            <button className="text-red-600 underline" onClick={delMarca}>Eliminar</button>
           </div>
         </div>
         <div className="card p-0 divide-y divide-slate-100 max-h-[520px] overflow-y-auto">
@@ -229,6 +235,7 @@ function FragmentsCrud({ cat, setCat, services, setServices }:
               <span key={s.clave} className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs border ${servSel.includes(s.clave) ? "bg-brand-600 text-white border-brand-600" : "bg-white text-slate-600 border-slate-300"}`}>
                 <label className="cursor-pointer"><input type="checkbox" className="hidden" checked={servSel.includes(s.clave)} onChange={() => toggleServicio(s.clave)} />{s.etiqueta}</label>
                 <button type="button" title="Cambiar nombre" className="opacity-70 hover:opacity-100" onClick={() => renameServicio(s)}>✎</button>
+                <button type="button" title="Eliminar servicio" className="opacity-70 hover:opacity-100" onClick={() => delServicio(s)}>✕</button>
               </span>
             ))}
             <button className="btn-secondary text-xs" onClick={addServicio}>+ agregar servicio</button>
@@ -253,7 +260,7 @@ function FragmentsCrud({ cat, setCat, services, setServices }:
 // ==================================================================
 const INIT = { sot: "", cliente: "", marca: "", modelo: "", servicio: "", vars: {} as Record<string, string> };
 
-function GenerarPlantilla({ cat, services }: { cat: Catalog; services: Service[] }) {
+function GenerarPlantilla({ cat, setCat, services }: { cat: Catalog; setCat: (c: Catalog) => void; services: Service[] }) {
   const [f, setF] = usePersistentState("plantillas.gen2", INIT);
   const { sot, cliente, marca, modelo, servicio, vars } = f;
   const set = (p: Partial<typeof INIT>) => setF((d) => ({ ...d, ...p }));
@@ -381,10 +388,9 @@ function GenerarPlantilla({ cat, services }: { cat: Catalog; services: Service[]
       {varNames.length > 0 && (
         <div className="card grid grid-cols-1 sm:grid-cols-2 gap-3">
           {varNames.map((name) => (
-            <div key={name}>
-              <label className="label">{name}</label>
-              <input className="input" value={vars[name] || ""} onChange={(e) => set({ vars: { ...vars, [name]: e.target.value } })} />
-            </div>
+            <VarField key={name} name={name} value={vars[name] || ""} opciones={cat.opciones?.[name] ?? []}
+              onChange={(v) => set({ vars: { ...vars, [name]: v } })}
+              onOpciones={async (lista) => { try { setCat((await api.put("/templates/catalog/opciones", { variable: name, opciones: lista })).data); } catch (e) { alert(apiErrorMessage(e, "No se pudo guardar.")); } }} />
           ))}
         </div>
       )}
@@ -396,6 +402,55 @@ function GenerarPlantilla({ cat, services }: { cat: Catalog; services: Service[]
       </div>
       {note && <p className="text-sm text-slate-600">{note}</p>}
       {preview && <pre className="card font-mono text-xs whitespace-pre-wrap max-h-96 overflow-y-auto">{preview}</pre>}
+    </div>
+  );
+}
+
+/** Campo de una variable con su lista de opciones guardadas: clic en una = se escribe su valor. */
+function VarField({ name, value, opciones, onChange, onOpciones }:
+  { name: string; value: string; opciones: Opcion[]; onChange: (v: string) => void; onOpciones: (l: Opcion[]) => Promise<void> }) {
+  const [open, setOpen] = useState(false);
+  const ask = (t: string, d = "") => { const r = window.prompt(t, d); return r === null ? null : r.trim(); };
+  async function add() {
+    const d = ask(`Descripción de la opción (solo para identificarla en la lista):`);
+    if (d === null) return;
+    const v = ask(`Valor que se escribirá en ${name}:`, value);
+    if (!v) return;
+    await onOpciones([...opciones, { d, v }]);
+  }
+  async function edit(i: number) {
+    const d = ask("Descripción:", opciones[i].d);
+    if (d === null) return;
+    const v = ask("Valor:", opciones[i].v);
+    if (!v) return;
+    await onOpciones(opciones.map((o, k) => (k === i ? { d, v } : o)));
+  }
+  async function del(i: number) {
+    if (confirm(`¿Eliminar la opción '${opciones[i].d || opciones[i].v}'?`)) await onOpciones(opciones.filter((_, k) => k !== i));
+  }
+  return (
+    <div className="relative">
+      <label className="label">{name}</label>
+      <div className="flex gap-1">
+        <input className="input" value={value} onChange={(e) => onChange(e.target.value)} />
+        <button type="button" className="btn-secondary px-2" title="Opciones guardadas" onClick={() => setOpen((o) => !o)}>▾</button>
+      </div>
+      {open && (
+        <div className="pop-solid absolute left-0 right-0 z-20 mt-1 max-h-64 overflow-y-auto rounded-lg border p-1 shadow-lg">
+          {opciones.length === 0 && <p className="p-2 text-xs text-slate-400">Sin opciones todavía.</p>}
+          {opciones.map((o, i) => (
+            <div key={i} className="flex items-center gap-1 rounded px-1 py-1 text-sm hover:bg-slate-50">
+              <button type="button" className="min-w-0 flex-1 truncate text-left" title={o.v} onClick={() => { onChange(o.v); setOpen(false); }}>{o.d || o.v}</button>
+              <button type="button" className="text-xs text-brand-600" onClick={() => edit(i)} title="Editar">✎</button>
+              <button type="button" className="text-xs text-red-600" onClick={() => del(i)} title="Eliminar">✕</button>
+            </div>
+          ))}
+          <div className="mt-1 flex justify-between border-t p-1">
+            <button type="button" className="btn-secondary text-xs" onClick={add}>+ Agregar opción</button>
+            <button type="button" className="text-xs text-slate-500" onClick={() => setOpen(false)}>Cerrar</button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

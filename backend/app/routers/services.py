@@ -45,3 +45,19 @@ def rename_service(clave: str, payload: schemas.ServiceCreate, db: Session = Dep
     db.refresh(svc)
     cache.delete_prefix("services")
     return svc
+
+
+@router.delete("/{clave}")
+def delete_service(clave: str, db: Session = Depends(get_db)):
+    """Solo si ningún fragmento de plantilla ni item de checklist lo usa."""
+    svc = db.query(models.Service).filter_by(clave=clave).first()
+    if not svc:
+        raise HTTPException(404, "Servicio no encontrado.")
+    if any(clave in (f.servicios or []) for f in db.query(models.TemplateFragment).all()):
+        raise HTTPException(400, "Hay plantillas (fragmentos) que usan este servicio: quítalo de ellas primero.")
+    if db.query(models.ChecklistItem).filter(models.ChecklistItem.servicio == clave).count():
+        raise HTTPException(400, "Este servicio tiene items de checklist configurados; no se puede borrar.")
+    db.delete(svc)
+    db.commit()
+    cache.delete_prefix("services")
+    return {"ok": True}
