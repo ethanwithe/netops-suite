@@ -12,7 +12,8 @@ import type { Fragment, Service, Vendor } from "../types";
 type Tab = "generar" | "crud";
 const MEM = { persist: false } as const;
 
-interface Catalog { marcas: (Vendor & { custom?: boolean })[]; modelos: Record<string, string[]> }
+interface Opcion { d: string; v: string }
+interface Catalog { marcas: (Vendor & { custom?: boolean })[]; modelos: Record<string, string[]>; opciones?: Record<string, Opcion[]> }
 const splitModels = (s: string) => (s || "").split(",").map((x) => x.trim()).filter(Boolean);
 
 export default function PlantillasPage() {
@@ -26,19 +27,19 @@ export default function PlantillasPage() {
   }, []);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-3">
       <div>
         <h2 className="page-title">Plantillas</h2>
         <p className="text-slate-500 text-sm">Genera la configuración de un cliente a partir de tus fragmentos; las {"{VARIABLES}"} se piden solas.</p>
       </div>
 
       <div className="flex gap-2">
-        <button className={tab === "generar" ? "btn-primary" : "btn-secondary"} onClick={() => setTab("generar")}>Generar y aplicar</button>
+        <button className={tab === "generar" ? "btn-primary" : "btn-secondary"} onClick={() => setTab("generar")}>Generar plantilla</button>
         <button className={tab === "crud" ? "btn-primary" : "btn-secondary"} onClick={() => setTab("crud")}>Fragmentos (editar)</button>
       </div>
 
       {tab === "generar" ? (
-        <GenerarPlantilla cat={cat} services={services} />
+        <GenerarPlantilla cat={cat} setCat={setCat} services={services} />
       ) : (
         <FragmentsCrud cat={cat} setCat={setCat} services={services} setServices={setServices} />
       )}
@@ -101,7 +102,7 @@ function FragmentsCrud({ cat, setCat, services, setServices }:
     if (r) setCat(r.data);
   }
   async function delMarca() {
-    if (!confirm(`¿Quitar la marca '${marcaObj?.label}'?`)) return;
+    if (!confirm(`¿Eliminar la marca '${marcaObj?.label}'? (Si tiene plantillas configuradas no se podrá).`)) return;
     const r = await guard(() => api.delete(`/templates/catalog/marca/${marca}`));
     if (r) { setCat(r.data); setMarca(""); newFrag(); }
   }
@@ -140,6 +141,11 @@ function FragmentsCrud({ cat, setCat, services, setServices }:
     const r = await guard(() => api.post("/services", { clave, etiqueta: et }));
     if (r) setServices((p) => [...p, r.data]);
   }
+  async function delServicio(s: Service) {
+    if (!confirm(`¿Eliminar el servicio '${s.etiqueta}'?`)) return;
+    const r = await guard(() => api.delete(`/services/${s.clave}`));
+    if (r) { setServices((p) => p.filter((x) => x.clave !== s.clave)); setDraft((d) => ({ ...d, servSel: d.servSel.filter((x) => x !== s.clave) })); }
+  }
   async function renameServicio(s: Service) {
     const et = await ask("Nuevo nombre del servicio:", s.etiqueta);
     if (!et || et === s.etiqueta) return;
@@ -177,7 +183,7 @@ function FragmentsCrud({ cat, setCat, services, setServices }:
           <div className="mt-1 flex gap-3 text-xs">
             <button className="text-brand-600 underline" onClick={renameMarca}>Cambiar nombre</button>
             <button className="text-brand-600 underline" onClick={addMarca}>+ Agregar marca</button>
-            {marcaObj?.custom && <button className="text-red-600 underline" onClick={delMarca}>Quitar</button>}
+            <button className="text-red-600 underline" onClick={delMarca}>Eliminar</button>
           </div>
         </div>
         <div className="card p-0 divide-y divide-slate-100 max-h-[520px] overflow-y-auto">
@@ -229,6 +235,7 @@ function FragmentsCrud({ cat, setCat, services, setServices }:
               <span key={s.clave} className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs border ${servSel.includes(s.clave) ? "bg-brand-600 text-white border-brand-600" : "bg-white text-slate-600 border-slate-300"}`}>
                 <label className="cursor-pointer"><input type="checkbox" className="hidden" checked={servSel.includes(s.clave)} onChange={() => toggleServicio(s.clave)} />{s.etiqueta}</label>
                 <button type="button" title="Cambiar nombre" className="opacity-70 hover:opacity-100" onClick={() => renameServicio(s)}>✎</button>
+                <button type="button" title="Eliminar servicio" className="opacity-70 hover:opacity-100" onClick={() => delServicio(s)}>✕</button>
               </span>
             ))}
             <button className="btn-secondary text-xs" onClick={addServicio}>+ agregar servicio</button>
@@ -251,14 +258,18 @@ function FragmentsCrud({ cat, setCat, services, setServices }:
 }
 
 // ==================================================================
-const INIT = { sot: "", cliente: "", marca: "", modelo: "", servicio: "", vars: {} as Record<string, string> };
+const INIT = { sot: "", cliente: "", sede: "", cid: "", marca: "", modelo: "", servicio: "", vars: {} as Record<string, string> };
 
-function GenerarPlantilla({ cat, services }: { cat: Catalog; services: Service[] }) {
+function GenerarPlantilla({ cat, setCat, services }: { cat: Catalog; setCat: (c: Catalog) => void; services: Service[] }) {
   const [f, setF] = usePersistentState("plantillas.gen2", INIT);
-  const { sot, cliente, marca, modelo, servicio, vars } = f;
+  const { sot, cliente, sede, cid, marca, modelo, servicio, vars } = f;
+  // Variables que se llenan solas con lo de arriba (se escriban como se escriban: CLIENTE, cliente...)
+  const AUTO: Record<string, string> = { CLIENTE: cliente, CID: cid, SEDE: sede };
+  const autoOf = (n: string) => AUTO[n.trim().toUpperCase()];
   const set = (p: Partial<typeof INIT>) => setF((d) => ({ ...d, ...p }));
   const [fragments, setFragments] = useState<Fragment[]>([]);
   const [varNames, setVarNames] = useState<string[]>([]);
+  const allVars = useMemo(() => { const o = { ...vars }; for (const n of varNames) { const a = autoOf(n); if (a !== undefined) o[n] = a; } return o; }, [vars, varNames, cliente, cid, sede]); // eslint-disable-line react-hooks/exhaustive-deps
   const [preview, setPreview] = usePersistentState("plantillas.preview2", "", MEM);
   const [note, setNote] = useState("");
 
@@ -291,21 +302,21 @@ function GenerarPlantilla({ cat, services }: { cat: Catalog; services: Service[]
   const ws = useWorkspace({
     key: "plantilla", label: "Plantillas", sot, nombre: cliente, state: wsState,
     clear: () => { setF(INIT); setPreview(""); },
-    clientData: { sot, nombre: cliente },
+    clientData: { sot, nombre: cliente, cid },
     apply: (saved) => { setF({ ...INIT, ...(saved ?? {}) }); },
     setClient: (c) => set({ sot: c.sot, cliente: c.nombre || cliente }),
   });
 
-  async function pickClient(c: { sot: string; nombre: string }) {
+  async function pickClient(c: { sot: string; nombre: string; cid?: string }) {
     if (!(await ws.confirmReplace())) return;
     ws.open(c.sot);
-    setF({ ...INIT, marca, servicio, sot: c.sot, cliente: c.nombre });
+    setF({ ...INIT, marca, servicio, sot: c.sot, cliente: c.nombre, cid: c.cid || "" });
     setPreview("");
   }
 
   async function build(): Promise<string | null> {
     if (!ids) { alert("No hay fragmentos para esta marca y servicio."); return null; }
-    const { data } = await api.post("/templates/build", { fragment_ids: elegidos.map((x) => x.id), variables: vars, extra_lan_networks: [], acl_mgmt_ips: [] });
+    const { data } = await api.post("/templates/build", { fragment_ids: elegidos.map((x) => x.id), variables: allVars, extra_lan_networks: [], acl_mgmt_ips: [] });
     setPreview(data.text);
     if (data.has_missing) setNote("Hay variables sin completar, marcadas como [[FALTA:NOMBRE]].");
     else setNote("");
@@ -314,7 +325,7 @@ function GenerarPlantilla({ cat, services }: { cat: Catalog; services: Service[]
 
   const fileName = () => {
     const clean = (s: string) => s.trim().replace(/[^A-Za-z0-9ÁÉÍÓÚÑáéíóúñ]+/g, "_").replace(/^_|_$/g, "");
-    return `PLANTILLA_${clean(cat.marcas.find((m) => m.key === marca)?.label ?? marca)}_${clean(services.find((s) => s.clave === servicio)?.etiqueta ?? servicio)}${sot.trim() ? "_SOT" + clean(sot) : ""}${cliente.trim() ? "_" + clean(cliente) : ""}`;
+    return `PLANTILLA_${clean(cat.marcas.find((m) => m.key === marca)?.label ?? marca)}_${clean(services.find((s) => s.clave === servicio)?.etiqueta ?? servicio)}${cid.trim() ? "_CID" + clean(cid) : ""}${cliente.trim() ? "_" + clean(cliente) : ""}${sede.trim() ? "_" + clean(sede) : ""}${sot.trim() ? "_SOT" + clean(sot) : ""}`;
   };
 
   async function download() {
@@ -324,14 +335,14 @@ function GenerarPlantilla({ cat, services }: { cat: Catalog; services: Service[]
 
   /** Guarda la plantilla en la carpeta del cliente (como los demás documentos). */
   async function save() {
-    if (!sot.trim()) { alert("Pon la SOT del cliente para guardar su plantilla."); return; }
-    const g = await resolveClient({ sot, nombre: cliente });
+    if (!sot.trim()) { alert("Para guardarla en la carpeta del cliente escribe su SOT (puedes descargar el .txt sin ella)."); return; }
+    const g = await resolveClient({ sot, nombre: cliente, cid });
     if (!g) return;                                   // quedó por decidir
     if (g.sot !== sot) set({ sot: g.sot, cliente: g.nombre ?? cliente });
     const text = await build();
     if (text == null) return;
     try {
-      await syncClient({ sot: g.sot, nombre: g.nombre ?? cliente });
+      await syncClient({ sot: g.sot, nombre: g.nombre ?? cliente, cid });
       const name = fileName() + ".txt";
       await attachFile(g.sot, "plantilla", `Plantilla ${cat.marcas.find((m) => m.key === marca)?.label ?? ""} · ${services.find((s) => s.clave === servicio)?.etiqueta ?? ""}`, name, new Blob([text], { type: "text/plain" }));
       void ws.saveQuiet();
@@ -340,20 +351,22 @@ function GenerarPlantilla({ cat, services }: { cat: Catalog; services: Service[]
   }
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-2">
       <WorkspaceBar ws={ws} />
-      <div className="card space-y-3">
+      <div className="card !p-3 space-y-2">
         <div className="flex flex-wrap items-center gap-2">
           <ClientPicker onPick={(c) => void pickClient(c)} />
-          <span className="text-xs text-slate-500">Elige un cliente guardado o escribe su SOT y nombre.</span>
+          <span className="text-xs text-slate-500">Elige un cliente guardado o escribe sus datos.</span>
         </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div><label className="label">SOT</label><input className="input" value={sot} onChange={(e) => set({ sot: e.target.value })} /></div>
+        <div className="grid grid-cols-1 sm:grid-cols-[1fr_1fr_9rem_12rem] gap-2">
           <div><label className="label">Cliente</label><input className="input" value={cliente} onChange={(e) => set({ cliente: e.target.value })} /></div>
+          <div><label className="label">Sede</label><input className="input" value={sede} onChange={(e) => set({ sede: e.target.value })} /></div>
+          <div><label className="label">CID</label><input className="input" value={cid} onChange={(e) => set({ cid: e.target.value })} /></div>
+          <div><label className="label">SOT <span className="text-slate-400">(para guardar)</span></label><input className="input" value={sot} onChange={(e) => set({ sot: e.target.value })} /></div>
         </div>
       </div>
 
-      <div className="card grid grid-cols-1 sm:grid-cols-3 gap-3">
+      <div className="card !p-3 grid grid-cols-1 sm:grid-cols-3 gap-2">
         <div>
           <label className="label">Marca</label>
           <select className="input" value={marca} onChange={(e) => set({ marca: e.target.value, modelo: "" })}>
@@ -378,13 +391,15 @@ function GenerarPlantilla({ cat, services }: { cat: Catalog; services: Service[]
         </p>
       </div>
 
-      {varNames.length > 0 && (
-        <div className="card grid grid-cols-1 sm:grid-cols-2 gap-3">
-          {varNames.map((name) => (
-            <div key={name}>
-              <label className="label">{name}</label>
-              <input className="input" value={vars[name] || ""} onChange={(e) => set({ vars: { ...vars, [name]: e.target.value } })} />
-            </div>
+      {varNames.some((n) => autoOf(n) !== undefined) && (
+        <p className="text-xs text-slate-500">Se llenan solas con Cliente, Sede y CID: {varNames.filter((n) => autoOf(n) !== undefined).map((n) => `{${n}}`).join("  ")}</p>
+      )}
+      {varNames.some((n) => autoOf(n) === undefined) && (
+        <div className="card !p-3 grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-x-2 gap-y-1">
+          {varNames.filter((n) => autoOf(n) === undefined).map((name) => (
+            <VarField key={name} name={name} value={vars[name] || ""} opciones={cat.opciones?.[name] ?? []}
+              onChange={(v) => set({ vars: { ...vars, [name]: v } })}
+              onOpciones={async (lista) => { try { setCat((await api.put("/templates/catalog/opciones", { variable: name, opciones: lista })).data); } catch (e) { alert(apiErrorMessage(e, "No se pudo guardar.")); } }} />
           ))}
         </div>
       )}
@@ -395,7 +410,56 @@ function GenerarPlantilla({ cat, services }: { cat: Catalog; services: Service[]
         <button className="btn-primary" onClick={() => void save()}>Guardar en el cliente</button>
       </div>
       {note && <p className="text-sm text-slate-600">{note}</p>}
-      {preview && <pre className="card font-mono text-xs whitespace-pre-wrap max-h-96 overflow-y-auto">{preview}</pre>}
+      {preview && <pre className="card !p-3 font-mono text-xs whitespace-pre-wrap max-h-96 overflow-y-auto">{preview}</pre>}
+    </div>
+  );
+}
+
+/** Campo de una variable con su lista de opciones guardadas: clic en una = se escribe su valor. */
+function VarField({ name, value, opciones, onChange, onOpciones }:
+  { name: string; value: string; opciones: Opcion[]; onChange: (v: string) => void; onOpciones: (l: Opcion[]) => Promise<void> }) {
+  const [open, setOpen] = useState(false);
+  const ask = (t: string, d = "") => { const r = window.prompt(t, d); return r === null ? null : r.trim(); };
+  async function add() {
+    const d = ask(`Descripción de la opción (solo para identificarla en la lista):`);
+    if (d === null) return;
+    const v = ask(`Valor que se escribirá en ${name}:`, value);
+    if (!v) return;
+    await onOpciones([...opciones, { d, v }]);
+  }
+  async function edit(i: number) {
+    const d = ask("Descripción:", opciones[i].d);
+    if (d === null) return;
+    const v = ask("Valor:", opciones[i].v);
+    if (!v) return;
+    await onOpciones(opciones.map((o, k) => (k === i ? { d, v } : o)));
+  }
+  async function del(i: number) {
+    if (confirm(`¿Eliminar la opción '${opciones[i].d || opciones[i].v}'?`)) await onOpciones(opciones.filter((_, k) => k !== i));
+  }
+  return (
+    <div className="relative">
+      <label className="label">{name}</label>
+      <div className="flex gap-1">
+        <input className="input" value={value} onChange={(e) => onChange(e.target.value)} />
+        <button type="button" className="btn-secondary px-2" title="Opciones guardadas" onClick={() => setOpen((o) => !o)}>▾</button>
+      </div>
+      {open && (
+        <div className="pop-solid absolute left-0 right-0 z-20 mt-1 max-h-64 overflow-y-auto rounded-lg border p-1 shadow-lg">
+          {opciones.length === 0 && <p className="p-2 text-xs text-slate-400">Sin opciones todavía.</p>}
+          {opciones.map((o, i) => (
+            <div key={i} className="flex items-center gap-1 rounded px-1 py-1 text-sm hover:bg-slate-50">
+              <button type="button" className="min-w-0 flex-1 truncate text-left" title={o.v} onClick={() => { onChange(o.v); setOpen(false); }}>{o.d || o.v}</button>
+              <button type="button" className="text-xs text-brand-600" onClick={() => edit(i)} title="Editar">✎</button>
+              <button type="button" className="text-xs text-red-600" onClick={() => del(i)} title="Eliminar">✕</button>
+            </div>
+          ))}
+          <div className="mt-1 flex justify-between border-t p-1">
+            <button type="button" className="btn-secondary text-xs" onClick={add}>+ Agregar opción</button>
+            <button type="button" className="text-xs text-slate-500" onClick={() => setOpen(false)}>Cerrar</button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -28,7 +28,7 @@ def _ckey(user) -> str:
 def _cfg(db: Session, user) -> dict:
     row = db.get(models.AppSetting, _ckey(user))
     v = dict(row.value or {}) if row and isinstance(row.value, dict) else {}
-    v.setdefault("labels", {}); v.setdefault("custom", []); v.setdefault("modelos", {})
+    v.setdefault("labels", {}); v.setdefault("custom", []); v.setdefault("modelos", {}); v.setdefault("hidden", []); v.setdefault("opciones", {})
     return v
 
 
@@ -43,9 +43,9 @@ def _save_cfg(db: Session, user, v: dict) -> None:
 
 def _catalog(db: Session, user) -> dict:
     v = _cfg(db, user)
-    marcas = [{"key": k, "label": v["labels"].get(k) or d["label"], "custom": False} for k, d in VENDORS.items()]
+    marcas = [{"key": k, "label": v["labels"].get(k) or d["label"], "custom": False} for k, d in VENDORS.items() if k not in v["hidden"]]
     marcas += [{"key": c["key"], "label": v["labels"].get(c["key"]) or c["label"], "custom": True} for c in v["custom"]]
-    return {"marcas": marcas, "modelos": v["modelos"]}
+    return {"marcas": marcas, "modelos": v["modelos"], "opciones": v["opciones"]}
 
 
 @router.get("/catalog")
@@ -65,7 +65,7 @@ def put_marca(p: MarcaIn, user: models.User = Depends(current_user), db: Session
     if not label:
         raise HTTPException(400, "Escribe el nombre de la marca.")
     v = _cfg(db, user)
-    known = set(VENDORS) | {c["key"] for c in v["custom"]}
+    known = (set(VENDORS) - set(v["hidden"])) | {c["key"] for c in v["custom"]}
     if p.key and p.key in known:
         v["labels"] = {**v["labels"], p.key: label}
     else:
@@ -80,12 +80,17 @@ def put_marca(p: MarcaIn, user: models.User = Depends(current_user), db: Session
 
 @router.delete("/catalog/marca/{key}")
 def del_marca(key: str, user: models.User = Depends(current_user), db: Session = Depends(get_db)):
+    """Quita una marca de Plantillas (las de fábrica solo se ocultan aquí; el resto de la app no cambia)."""
     v = _cfg(db, user)
-    if key not in {c["key"] for c in v["custom"]}:
-        raise HTTPException(400, "Solo se pueden quitar las marcas que agregaste.")
+    custom = {c["key"] for c in v["custom"]}
+    if key not in custom and key not in VENDORS:
+        raise HTTPException(404, "Marca no encontrada.")
     if db.query(models.TemplateFragment).filter(models.TemplateFragment.marca == key).count():
-        raise HTTPException(400, "Esa marca todavía tiene fragmentos: bórralos primero.")
-    v["custom"] = [c for c in v["custom"] if c["key"] != key]
+        raise HTTPException(400, "Esa marca tiene plantillas (fragmentos) configuradas: bórralas primero y luego podrás quitarla.")
+    if key in custom:
+        v["custom"] = [c for c in v["custom"] if c["key"] != key]
+    else:
+        v["hidden"] = [*v["hidden"], key]
     v["modelos"] = {k: m for k, m in v["modelos"].items() if k != key}
     _save_cfg(db, user, v)
     return _catalog(db, user)
@@ -217,3 +222,29 @@ async def apply_template_ws(websocket: WebSocket, db: Session = Depends(get_db),
 
     await run_streaming(websocket, blocking)
     await websocket.close()
+
+
+class OpcionIn(_BM):
+    d: str          # descripción (solo para identificar en la lista)
+    v: str          # lo que se escribe en la variable
+
+
+class OpcionesIn(_BM):
+    variable: str
+    opciones: list[OpcionIn]
+
+
+@router.put("/catalog/opciones")
+def put_opciones(p: OpcionesIn, user: models.User = Depends(current_user), db: Session = Depends(get_db)):
+    """Opciones guardadas de una variable ({IP_WAN}...): al elegir una se escribe su valor en el campo."""
+    var = p.variable.strip()[:80]
+    if not var:
+        raise HTTPException(400, "Falta la variable.")
+    lst = [{"d": o.d.strip()[:120], "v": o.v.strip()[:500]} for o in p.opciones if o.v.strip()]
+    v = _cfg(db, user)
+    ops = {k: x for k, x in v["opciones"].items() if k != var}
+    if lst:
+        ops[var] = lst
+    v["opciones"] = ops
+    _save_cfg(db, user, v)
+    return _catalog(db, user)

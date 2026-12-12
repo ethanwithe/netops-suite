@@ -43,5 +43,21 @@ def test_endpoint_similar_y_catalogo(client):
     k = next(m["key"] for m in cat["marcas"] if not m["custom"])
     cat = client.put("/api/templates/catalog/marca", json={"key": k, "label": "Nombre nuevo"}).json()
     assert next(m for m in cat["marcas"] if m["key"] == k)["label"] == "Nombre nuevo"
-    assert client.delete("/api/templates/catalog/marca/" + k).status_code == 400   # las de fábrica no se quitan
+    # una marca con plantillas configuradas no se puede borrar
+    fr = client.post("/api/templates/fragments", json={"nombre": "F", "marca": "mikrotik_pro", "servicios": ["x_svc"], "texto": "{A}"}).json()
+    assert client.delete("/api/templates/catalog/marca/mikrotik_pro").status_code == 400
+    client.delete("/api/templates/fragments/" + fr["id"])
     assert client.delete("/api/templates/catalog/marca/mikrotik_pro").status_code == 200
+    # las de fábrica solo se ocultan en Plantillas
+    cat = client.delete("/api/templates/catalog/marca/" + k).json()
+    assert all(m["key"] != k for m in cat["marcas"])
+    # opciones de una variable
+    cat = client.put("/api/templates/catalog/opciones", json={"variable": "IP_WAN", "opciones": [{"d": "Descripción 1", "v": "10.0.0.1"}, {"d": "x", "v": ""}]}).json()
+    assert cat["opciones"]["IP_WAN"] == [{"d": "Descripción 1", "v": "10.0.0.1"}]
+    assert "IP_WAN" not in client.put("/api/templates/catalog/opciones", json={"variable": "IP_WAN", "opciones": []}).json()["opciones"]
+    # servicios: se borra solo si nadie lo usa
+    client.post("/api/services", json={"clave": "svc_tmp", "etiqueta": "Tmp"})
+    fr = client.post("/api/templates/fragments", json={"nombre": "G", "marca": "cisco_ios", "servicios": ["svc_tmp"], "texto": "x"}).json()
+    assert client.delete("/api/services/svc_tmp").status_code == 400
+    client.delete("/api/templates/fragments/" + fr["id"])
+    assert client.delete("/api/services/svc_tmp").status_code == 200
