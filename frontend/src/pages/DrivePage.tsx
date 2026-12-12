@@ -3,6 +3,7 @@ import { FileGlyph, FolderGlyph } from "../components/DriveIcons";
 import type { FileKind } from "../components/DriveIcons";
 import { Link, useSearchParams } from "react-router-dom";
 import { api, apiErrorMessage } from "../api/client";
+import PdfView from "../components/PdfView";
 import OfficeView from "../components/OfficeView";
 import Spinner from "../components/Spinner";
 import { can, useAuth } from "../store/auth";
@@ -283,6 +284,7 @@ function FileMenu({ f, trash, onRestore, onPurge, onOpen, onDl, onMove, onDel }:
 /** Vista previa: imágenes (con ◀ ▶) y PDF se ven directo; Word, Excel, PowerPoint, texto y ZIP se abren como página de lectura. */
 function Viewer({ f, list, all, onOpen, onClose, onDownload }: { f: DFile; list: DFile[]; all: DFile[]; onOpen: (f: DFile) => void; onClose: () => void; onDownload: (fmt?: string) => void }) {
   const [dfmt, setDfmt] = useState("txt");
+  const narrow = typeof window !== "undefined" && (window.matchMedia("(max-width: 900px)").matches || window.matchMedia("(pointer: coarse)").matches);
   // Un PPTX de gráfica con su PDF al lado: se muestra el PDF (fiel al original)
   const stem = f.name.replace(/\.pptx$/i, "");
   const twin = ext(f.name) === "pptx" ? all.find((x) => isPdf(x) && x.name.replace(/\.pdf$/i, "") === stem) : undefined;
@@ -311,8 +313,8 @@ function Viewer({ f, list, all, onOpen, onClose, onDownload }: { f: DFile; list:
       </div>
       <div className="relative flex min-h-0 flex-1 items-center justify-center p-2" onClick={(e) => e.stopPropagation()}>
         {isImg(f) && <img src={inl(f)} alt={f.name} className="max-h-full max-w-full object-contain" />}
-        {twin && <iframe src={inl(twin)} title={f.name} className="h-full w-full max-w-4xl rounded bg-white" />}
-        {isPdf(f) && <iframe src={inl(f)} title={f.name} className="h-full w-full max-w-4xl rounded bg-white" />}
+        {twin && (narrow ? <PdfView key={twin.url} url={inl(twin)} name={f.name} fallback={inl(twin)} /> : <iframe src={inl(twin)} title={f.name} className="h-full w-full max-w-4xl rounded bg-white" />)}
+        {isPdf(f) && (narrow ? <PdfView key={f.url} url={inl(f)} name={f.name} fallback={inl(f)} /> : <iframe src={inl(f)} title={f.name} className="h-full w-full max-w-4xl rounded bg-white" />)}
         {!isImg(f) && !isPdf(f) && !twin && (officeKind(f)
           ? <OfficeView key={f.url} url={f.url} kind={officeKind(f)!} name={f.name} fallback={previewUrl(f)} />
           : <iframe src={previewUrl(f)} title={f.name} sandbox="" className="h-full w-full max-w-4xl rounded bg-white" />)}

@@ -98,7 +98,7 @@ export function Avatar({ me, size = 32 }: { me: { id: string; full_name: string;
   const name = me.full_name || me.username;
   const initials = name.split(/\s+/).map((w) => w[0]).slice(0, 2).join("").toUpperCase();
   return me.has_avatar ? (
-    <img src={avatarUrl(me.id, me.avatar_v)} alt="" width={size} height={size} className="rounded-full object-cover" style={{ width: size, height: size }} />
+    <img src={avatarUrl(me.id, me.avatar_v)} alt="" width={size} height={size} className="aspect-square shrink-0 rounded-full object-cover" style={{ width: size, height: size, minWidth: size }} />
   ) : (
     <span className="inline-flex shrink-0 items-center justify-center rounded-full bg-brand-600 font-semibold text-white" style={{ width: size, height: size, fontSize: size * 0.38 }}>{initials || "?"}</span>
   );

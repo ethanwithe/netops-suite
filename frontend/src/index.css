@@ -707,7 +707,7 @@ body { overscroll-behavior-y: none; }
 @media (max-width: 639px) {
   .pop-mobile {
     position: fixed !important;
-    top: auto !important;      /* «top-full» (100%) sacaba el menú fuera de la pantalla: queda donde lo deja el botón */
+    top: auto !important;      /* «top-full» (100%) sacaba el menú fuera de la pantalla */
     bottom: auto !important;
     left: .5rem !important;
     right: .5rem !important;
@@ -716,6 +716,15 @@ body { overscroll-behavior-y: none; }
     margin-top: .4rem !important;
     max-height: min(70dvh, calc(100dvh - 7rem));
     overflow-y: auto;
+  }
+}
+
+/* Menús de la barra superior en celular: debajo de la barra (si no, al centrarse en el botón crecían hacia arriba y se cortaban) */
+@media (max-width: 639px) {
+  .hdr-glass .pop-mobile {
+    top: calc(env(safe-area-inset-top, 0px) + 3.4rem) !important;
+    margin-top: 0 !important;
+    max-height: calc(100dvh - env(safe-area-inset-top, 0px) - 4.5rem);
   }
 }
 
