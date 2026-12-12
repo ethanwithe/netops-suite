@@ -29,3 +29,19 @@ def create_service(payload: schemas.ServiceCreate, db: Session = Depends(get_db)
     db.refresh(svc)
     cache.delete_prefix("services")
     return svc
+
+
+@router.put("/{clave}", response_model=schemas.ServiceOut)
+def rename_service(clave: str, payload: schemas.ServiceCreate, db: Session = Depends(get_db)):
+    """Cambia el nombre que se muestra (la clave interna no cambia, así nada se rompe)."""
+    svc = db.query(models.Service).filter_by(clave=clave).first()
+    if not svc:
+        raise HTTPException(404, "Servicio no encontrado.")
+    et = payload.etiqueta.strip()
+    if not et:
+        raise HTTPException(400, "Escribe el nombre del servicio.")
+    svc.etiqueta = et[:80]
+    db.commit()
+    db.refresh(svc)
+    cache.delete_prefix("services")
+    return svc

@@ -11,7 +11,8 @@ completar a mano antes de aplicar la plantilla al equipo.
 
 import re
 
-PLACEHOLDER_RE = re.compile(r"\{([A-Z0-9_]+)\}")
+# Cualquier texto entre llaves es una variable: {IP_WAN}, {ip_lan}, {Nombre sede}...
+PLACEHOLDER_RE = re.compile(r"\{([A-Za-z0-9_ÁÉÍÓÚÑáéíóúñ][A-Za-z0-9_ÁÉÍÓÚÑáéíóúñ .\-]{0,60})\}")
 
 
 def find_placeholders(text):

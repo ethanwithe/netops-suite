@@ -17,7 +17,7 @@ interface Folder { name: string; key: string; path: string; count: number; unit:
 interface DFile { trashed?: boolean; name: string; label: string; kind: string; url: string; at: string; by: string; source: string; client_id?: string; group?: string; older?: { name: string; label: string; url: string; at: string }[]; older_count?: number }
 interface Listing { trash?: boolean; crumbs: Crumb[]; folders: Folder[]; files: DFile[]; level: string; client_id?: string; datos?: { k: string; v: string }[]; total_clients?: number }
 
-const KIND: Record<string, string> = { escaneo: "Escaneo", foto: "Foto", datos: "Datos", carpeta: "ZIP", grafica: "Gráfica", checklist: "CheckList", fotografico: "Reporte fotográfico" };
+const KIND: Record<string, string> = { escaneo: "Escaneo", foto: "Foto", datos: "Datos", carpeta: "ZIP", grafica: "Gráfica", checklist: "CheckList", plantilla: "Plantilla", fotografico: "Reporte fotográfico" };
 const ext = (n: string) => (n.split(".").pop() || "").toLowerCase();
 const isImg = (f: DFile) => ["jpg", "jpeg", "png", "webp", "gif", "bmp"].includes(ext(f.name)) || f.kind === "foto";
 const officeKind = (f: DFile): "docx" | "pptx" | null => {

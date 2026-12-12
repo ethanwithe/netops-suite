@@ -3,16 +3,119 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, WebSocket
 from sqlalchemy.orm import Session
 
-from app.auth import ws_user
+from app.auth import current_user, ws_user
 from app.database import get_db
 from app import models, schemas
 from app.services import cache
 from app.services import config_builder as cb
-from app.services.vendor_commands import get_config_mode
+from app.services.vendor_commands import VENDORS, get_config_mode
 from app.services.device_link import apply_raw_lines
 from app.ws_utils import run_streaming
 
 router = APIRouter(prefix="/api/templates", tags=["templates"])
+
+
+# ---------------------------------------------------------------- catálogo editable (marcas, modelos)
+import datetime as _dt
+import re as _re
+from pydantic import BaseModel as _BM
+
+
+def _ckey(user) -> str:
+    return f"tpl:cfg:{getattr(user, 'tenant_id', None) or 'global'}"
+
+
+def _cfg(db: Session, user) -> dict:
+    row = db.get(models.AppSetting, _ckey(user))
+    v = dict(row.value or {}) if row and isinstance(row.value, dict) else {}
+    v.setdefault("labels", {}); v.setdefault("custom", []); v.setdefault("modelos", {})
+    return v
+
+
+def _save_cfg(db: Session, user, v: dict) -> None:
+    row = db.get(models.AppSetting, _ckey(user))
+    if row:
+        row.value, row.updated_by, row.updated_at = v, user.id, _dt.datetime.utcnow()
+    else:
+        db.add(models.AppSetting(key=_ckey(user), value=v, updated_by=user.id))
+    db.commit()
+
+
+def _catalog(db: Session, user) -> dict:
+    v = _cfg(db, user)
+    marcas = [{"key": k, "label": v["labels"].get(k) or d["label"], "custom": False} for k, d in VENDORS.items()]
+    marcas += [{"key": c["key"], "label": v["labels"].get(c["key"]) or c["label"], "custom": True} for c in v["custom"]]
+    return {"marcas": marcas, "modelos": v["modelos"]}
+
+
+@router.get("/catalog")
+def get_catalog(user: models.User = Depends(current_user), db: Session = Depends(get_db)):
+    return _catalog(db, user)
+
+
+class MarcaIn(_BM):
+    label: str
+    key: Optional[str] = None
+
+
+@router.put("/catalog/marca")
+def put_marca(p: MarcaIn, user: models.User = Depends(current_user), db: Session = Depends(get_db)):
+    """Cambia el nombre de una marca (también las de fábrica) o agrega una nueva."""
+    label = p.label.strip()[:60]
+    if not label:
+        raise HTTPException(400, "Escribe el nombre de la marca.")
+    v = _cfg(db, user)
+    known = set(VENDORS) | {c["key"] for c in v["custom"]}
+    if p.key and p.key in known:
+        v["labels"] = {**v["labels"], p.key: label}
+    else:
+        key = _re.sub(r"[^a-z0-9]+", "_", label.lower()).strip("_") or "marca"
+        if key in known:
+            raise HTTPException(400, "Ya existe una marca con ese nombre.")
+        v["custom"] = [*v["custom"], {"key": key, "label": label}]
+    _save_cfg(db, user, v)
+    cache.delete_prefix("fragments:")
+    return _catalog(db, user)
+
+
+@router.delete("/catalog/marca/{key}")
+def del_marca(key: str, user: models.User = Depends(current_user), db: Session = Depends(get_db)):
+    v = _cfg(db, user)
+    if key not in {c["key"] for c in v["custom"]}:
+        raise HTTPException(400, "Solo se pueden quitar las marcas que agregaste.")
+    if db.query(models.TemplateFragment).filter(models.TemplateFragment.marca == key).count():
+        raise HTTPException(400, "Esa marca todavía tiene fragmentos: bórralos primero.")
+    v["custom"] = [c for c in v["custom"] if c["key"] != key]
+    v["modelos"] = {k: m for k, m in v["modelos"].items() if k != key}
+    _save_cfg(db, user, v)
+    return _catalog(db, user)
+
+
+class ModelosIn(_BM):
+    marca: str
+    modelos: list[str]
+    renombres: dict[str, str] = {}      # {nombre anterior: nombre nuevo} para actualizar los fragmentos
+
+
+@router.put("/catalog/modelos")
+def put_modelos(p: ModelosIn, user: models.User = Depends(current_user), db: Session = Depends(get_db)):
+    """Lista de modelos de una marca. Si se renombra un modelo, se corrige también en los fragmentos que lo usaban."""
+    v = _cfg(db, user)
+    lst, seen = [], set()
+    for m in p.modelos:
+        m = m.strip()[:60]
+        if m and m.lower() not in seen:
+            seen.add(m.lower()); lst.append(m)
+    v["modelos"] = {**v["modelos"], p.marca: lst}
+    if p.renombres:
+        for f in db.query(models.TemplateFragment).filter(models.TemplateFragment.marca == p.marca).all():
+            cur = [x.strip() for x in (f.modelos_compatibles or "").split(",") if x.strip()]
+            new = [p.renombres.get(x, x) for x in cur]
+            if new != cur:
+                f.modelos_compatibles = ", ".join(new)
+        cache.delete_prefix("fragments:")
+    _save_cfg(db, user, v)
+    return _catalog(db, user)
 
 
 def _frag_to_dict(f: models.TemplateFragment):

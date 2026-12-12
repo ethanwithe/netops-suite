@@ -1,3 +1,4 @@
+import ClientGuardHost from "./ClientGuardHost";
 import { useBackClose } from "../utils/useBackClose";
 import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import Spinner from "./Spinner";
@@ -326,6 +327,7 @@ export default function Layout() {
             La licencia de {me.tenant.name} vence en {me.tenant.days_left < 1 ? "menos de 1 día" : `${Math.ceil(me.tenant.days_left)} día(s)`}. {me.role === "superadmin" ? "Solicita su renovación al dueño de la aplicación." : "Avisa a tu superadministrador."}
           </div>
         )}
+        <ClientGuardHost />
         <main ref={mainRef} className="flex-1 overflow-y-auto overflow-x-hidden">
           <div key={pathname} className="view-enter page-pad w-full max-lg:pb-28">
             <Suspense fallback={<div className="flex justify-center py-16"><Spinner className="h-7 w-7 text-brand-600" /></div>}><Outlet /></Suspense>
