@@ -258,14 +258,18 @@ function FragmentsCrud({ cat, setCat, services, setServices }:
 }
 
 // ==================================================================
-const INIT = { sot: "", cliente: "", marca: "", modelo: "", servicio: "", vars: {} as Record<string, string> };
+const INIT = { sot: "", cliente: "", sede: "", cid: "", marca: "", modelo: "", servicio: "", vars: {} as Record<string, string> };
 
 function GenerarPlantilla({ cat, setCat, services }: { cat: Catalog; setCat: (c: Catalog) => void; services: Service[] }) {
   const [f, setF] = usePersistentState("plantillas.gen2", INIT);
-  const { sot, cliente, marca, modelo, servicio, vars } = f;
+  const { sot, cliente, sede, cid, marca, modelo, servicio, vars } = f;
+  // Variables que se llenan solas con lo de arriba (se escriban como se escriban: CLIENTE, cliente...)
+  const AUTO: Record<string, string> = { CLIENTE: cliente, CID: cid, SEDE: sede };
+  const autoOf = (n: string) => AUTO[n.trim().toUpperCase()];
   const set = (p: Partial<typeof INIT>) => setF((d) => ({ ...d, ...p }));
   const [fragments, setFragments] = useState<Fragment[]>([]);
   const [varNames, setVarNames] = useState<string[]>([]);
+  const allVars = useMemo(() => { const o = { ...vars }; for (const n of varNames) { const a = autoOf(n); if (a !== undefined) o[n] = a; } return o; }, [vars, varNames, cliente, cid, sede]); // eslint-disable-line react-hooks/exhaustive-deps
   const [preview, setPreview] = usePersistentState("plantillas.preview2", "", MEM);
   const [note, setNote] = useState("");
 
@@ -298,21 +302,21 @@ function GenerarPlantilla({ cat, setCat, services }: { cat: Catalog; setCat: (c:
   const ws = useWorkspace({
     key: "plantilla", label: "Plantillas", sot, nombre: cliente, state: wsState,
     clear: () => { setF(INIT); setPreview(""); },
-    clientData: { sot, nombre: cliente },
+    clientData: { sot, nombre: cliente, cid },
     apply: (saved) => { setF({ ...INIT, ...(saved ?? {}) }); },
     setClient: (c) => set({ sot: c.sot, cliente: c.nombre || cliente }),
   });
 
-  async function pickClient(c: { sot: string; nombre: string }) {
+  async function pickClient(c: { sot: string; nombre: string; cid?: string }) {
     if (!(await ws.confirmReplace())) return;
     ws.open(c.sot);
-    setF({ ...INIT, marca, servicio, sot: c.sot, cliente: c.nombre });
+    setF({ ...INIT, marca, servicio, sot: c.sot, cliente: c.nombre, cid: c.cid || "" });
     setPreview("");
   }
 
   async function build(): Promise<string | null> {
     if (!ids) { alert("No hay fragmentos para esta marca y servicio."); return null; }
-    const { data } = await api.post("/templates/build", { fragment_ids: elegidos.map((x) => x.id), variables: vars, extra_lan_networks: [], acl_mgmt_ips: [] });
+    const { data } = await api.post("/templates/build", { fragment_ids: elegidos.map((x) => x.id), variables: allVars, extra_lan_networks: [], acl_mgmt_ips: [] });
     setPreview(data.text);
     if (data.has_missing) setNote("Hay variables sin completar, marcadas como [[FALTA:NOMBRE]].");
     else setNote("");
@@ -321,7 +325,7 @@ function GenerarPlantilla({ cat, setCat, services }: { cat: Catalog; setCat: (c:
 
   const fileName = () => {
     const clean = (s: string) => s.trim().replace(/[^A-Za-z0-9ÁÉÍÓÚÑáéíóúñ]+/g, "_").replace(/^_|_$/g, "");
-    return `PLANTILLA_${clean(cat.marcas.find((m) => m.key === marca)?.label ?? marca)}_${clean(services.find((s) => s.clave === servicio)?.etiqueta ?? servicio)}${sot.trim() ? "_SOT" + clean(sot) : ""}${cliente.trim() ? "_" + clean(cliente) : ""}`;
+    return `PLANTILLA_${clean(cat.marcas.find((m) => m.key === marca)?.label ?? marca)}_${clean(services.find((s) => s.clave === servicio)?.etiqueta ?? servicio)}${cid.trim() ? "_CID" + clean(cid) : ""}${cliente.trim() ? "_" + clean(cliente) : ""}${sede.trim() ? "_" + clean(sede) : ""}${sot.trim() ? "_SOT" + clean(sot) : ""}`;
   };
 
   async function download() {
@@ -331,14 +335,14 @@ function GenerarPlantilla({ cat, setCat, services }: { cat: Catalog; setCat: (c:
 
   /** Guarda la plantilla en la carpeta del cliente (como los demás documentos). */
   async function save() {
-    if (!sot.trim()) { alert("Pon la SOT del cliente para guardar su plantilla."); return; }
-    const g = await resolveClient({ sot, nombre: cliente });
+    if (!sot.trim()) { alert("Para guardarla en la carpeta del cliente escribe su SOT (puedes descargar el .txt sin ella)."); return; }
+    const g = await resolveClient({ sot, nombre: cliente, cid });
     if (!g) return;                                   // quedó por decidir
     if (g.sot !== sot) set({ sot: g.sot, cliente: g.nombre ?? cliente });
     const text = await build();
     if (text == null) return;
     try {
-      await syncClient({ sot: g.sot, nombre: g.nombre ?? cliente });
+      await syncClient({ sot: g.sot, nombre: g.nombre ?? cliente, cid });
       const name = fileName() + ".txt";
       await attachFile(g.sot, "plantilla", `Plantilla ${cat.marcas.find((m) => m.key === marca)?.label ?? ""} · ${services.find((s) => s.clave === servicio)?.etiqueta ?? ""}`, name, new Blob([text], { type: "text/plain" }));
       void ws.saveQuiet();
@@ -352,11 +356,16 @@ function GenerarPlantilla({ cat, setCat, services }: { cat: Catalog; setCat: (c:
       <div className="card space-y-3">
         <div className="flex flex-wrap items-center gap-2">
           <ClientPicker onPick={(c) => void pickClient(c)} />
-          <span className="text-xs text-slate-500">Elige un cliente guardado o escribe su SOT y nombre.</span>
+          <span className="text-xs text-slate-500">Elige un cliente guardado o escribe sus datos.</span>
         </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div><label className="label">SOT</label><input className="input" value={sot} onChange={(e) => set({ sot: e.target.value })} /></div>
+        <div className="grid grid-cols-1 sm:grid-cols-[1fr_1fr_9rem] gap-3">
           <div><label className="label">Cliente</label><input className="input" value={cliente} onChange={(e) => set({ cliente: e.target.value })} /></div>
+          <div><label className="label">Sede</label><input className="input" value={sede} onChange={(e) => set({ sede: e.target.value })} /></div>
+          <div><label className="label">CID</label><input className="input" value={cid} onChange={(e) => set({ cid: e.target.value })} /></div>
+        </div>
+        <div className="sm:w-60">
+          <label className="label">SOT <span className="text-slate-400">(solo para guardar en el cliente)</span></label>
+          <input className="input" value={sot} onChange={(e) => set({ sot: e.target.value })} />
         </div>
       </div>
 
@@ -385,9 +394,12 @@ function GenerarPlantilla({ cat, setCat, services }: { cat: Catalog; setCat: (c:
         </p>
       </div>
 
-      {varNames.length > 0 && (
+      {varNames.some((n) => autoOf(n) !== undefined) && (
+        <p className="text-xs text-slate-500">Se llenan solas con Cliente, Sede y CID: {varNames.filter((n) => autoOf(n) !== undefined).map((n) => `{${n}}`).join("  ")}</p>
+      )}
+      {varNames.some((n) => autoOf(n) === undefined) && (
         <div className="card grid grid-cols-1 sm:grid-cols-2 gap-3">
-          {varNames.map((name) => (
+          {varNames.filter((n) => autoOf(n) === undefined).map((name) => (
             <VarField key={name} name={name} value={vars[name] || ""} opciones={cat.opciones?.[name] ?? []}
               onChange={(v) => set({ vars: { ...vars, [name]: v } })}
               onOpciones={async (lista) => { try { setCat((await api.put("/templates/catalog/opciones", { variable: name, opciones: lista })).data); } catch (e) { alert(apiErrorMessage(e, "No se pudo guardar.")); } }} />
