@@ -4,7 +4,7 @@ import { api, apiErrorMessage } from "../api/client";
 import ClientPicker from "../components/ClientPicker";
 import WorkspaceBar from "../components/WorkspaceBar";
 import { usePersistentState } from "../store/persistentState";
-import { attachFile, syncClient } from "../store/clients";
+import { attachFile, listClients, syncClient } from "../store/clients";
 import { resolveClient } from "../store/clientGuard";
 import { useWorkspace } from "../store/workspaces";
 import type { Fragment, Service, Vendor } from "../types";
@@ -298,6 +298,22 @@ function GenerarPlantilla({ cat, setCat, services }: { cat: Catalog; setCat: (c:
     return () => { dead = true; };
   }, [ids]);
 
+  // Se trabaja con el CID: si ya hay un cliente con ese CID se usa el suyo; si no, el CID mismo identifica al cliente.
+  useEffect(() => {
+    const c = cid.trim();
+    if (!c) return;
+    let dead = false;
+    const t = window.setTimeout(async () => {
+      let key = c, nombre = "";
+      try {
+        const m = (await listClients({ q: c })).find((r) => String(r.cid || "").trim() === c);
+        if (m) { key = m.sot; nombre = m.nombre; }
+      } catch { /* sin conexión: el CID es la clave */ }
+      if (!dead) setF((d) => (d.cid.trim() === c && (d.sot !== key || (nombre && !d.cliente)) ? { ...d, sot: key, cliente: d.cliente || nombre } : d));
+    }, 500);
+    return () => { dead = true; window.clearTimeout(t); };
+  }, [cid]);
+
   const wsState = useMemo(() => ({ ...f }), [f]);
   const ws = useWorkspace({
     key: "plantilla", label: "Plantillas", sot, nombre: cliente, state: wsState,
@@ -305,6 +321,7 @@ function GenerarPlantilla({ cat, setCat, services }: { cat: Catalog; setCat: (c:
     clientData: { sot, nombre: cliente, cid },
     apply: (saved) => { setF({ ...INIT, ...(saved ?? {}) }); },
     setClient: (c) => set({ sot: c.sot, cliente: c.nombre || cliente }),
+    afterSave: () => saveToClient(true),
   });
 
   async function pickClient(c: { sot: string; nombre: string; cid?: string }) {
@@ -325,7 +342,7 @@ function GenerarPlantilla({ cat, setCat, services }: { cat: Catalog; setCat: (c:
 
   const fileName = () => {
     const clean = (s: string) => s.trim().replace(/[^A-Za-z0-9ÁÉÍÓÚÑáéíóúñ]+/g, "_").replace(/^_|_$/g, "");
-    return `PLANTILLA_${clean(cat.marcas.find((m) => m.key === marca)?.label ?? marca)}_${clean(services.find((s) => s.clave === servicio)?.etiqueta ?? servicio)}${cid.trim() ? "_CID" + clean(cid) : ""}${cliente.trim() ? "_" + clean(cliente) : ""}${sede.trim() ? "_" + clean(sede) : ""}${sot.trim() ? "_SOT" + clean(sot) : ""}`;
+    return `PLANTILLA_${clean(cat.marcas.find((m) => m.key === marca)?.label ?? marca)}_${clean(services.find((s) => s.clave === servicio)?.etiqueta ?? servicio)}${cid.trim() ? "_CID" + clean(cid) : ""}${cliente.trim() ? "_" + clean(cliente) : ""}${sede.trim() ? "_" + clean(sede) : ""}`;
   };
 
   async function download() {
@@ -333,9 +350,9 @@ function GenerarPlantilla({ cat, setCat, services }: { cat: Catalog; setCat: (c:
     if (t) void saveFile(new Blob([t], { type: "text/plain" }), fileName() + ".txt");
   }
 
-  /** Guarda la plantilla en la carpeta del cliente (como los demás documentos). */
-  async function save() {
-    if (!sot.trim()) { alert("Para guardarla en la carpeta del cliente escribe su SOT (puedes descargar el .txt sin ella)."); return; }
+  /** Con «Guardar» de arriba, el .txt también queda en la carpeta del cliente (como los demás documentos). */
+  async function saveToClient(quiet = false) {
+    if (!sot.trim()) { if (!quiet) alert("Escribe el CID del cliente."); return; }
     const g = await resolveClient({ sot, nombre: cliente, cid });
     if (!g) return;                                   // quedó por decidir
     if (g.sot !== sot) set({ sot: g.sot, cliente: g.nombre ?? cliente });
@@ -345,28 +362,26 @@ function GenerarPlantilla({ cat, setCat, services }: { cat: Catalog; setCat: (c:
       await syncClient({ sot: g.sot, nombre: g.nombre ?? cliente, cid });
       const name = fileName() + ".txt";
       await attachFile(g.sot, "plantilla", `Plantilla ${cat.marcas.find((m) => m.key === marca)?.label ?? ""} · ${services.find((s) => s.clave === servicio)?.etiqueta ?? ""}`, name, new Blob([text], { type: "text/plain" }));
-      void ws.saveQuiet();
       setNote(`Guardada en la carpeta del cliente (${name}).`);
-    } catch (e) { alert(apiErrorMessage(e, "No se pudo completar.")); }
+    } catch (e) { if (!quiet) alert(apiErrorMessage(e, "No se pudo completar.")); }
   }
 
   return (
     <div className="space-y-2">
       <WorkspaceBar ws={ws} />
-      <div className="card !p-3 space-y-2">
+      <Panel id="cliente" title={`Cliente${cliente || cid ? " · " + [cliente, sede, cid].filter(Boolean).join(" · ") : ""}`}>
         <div className="flex flex-wrap items-center gap-2">
           <ClientPicker onPick={(c) => void pickClient(c)} />
           <span className="text-xs text-slate-500">Elige un cliente guardado o escribe sus datos.</span>
         </div>
-        <div className="grid grid-cols-1 sm:grid-cols-[1fr_1fr_9rem_12rem] gap-2">
+        <div className="grid grid-cols-1 sm:grid-cols-[1fr_1fr_10rem] gap-2">
           <div><label className="label">Cliente</label><input className="input" value={cliente} onChange={(e) => set({ cliente: e.target.value })} /></div>
           <div><label className="label">Sede</label><input className="input" value={sede} onChange={(e) => set({ sede: e.target.value })} /></div>
           <div><label className="label">CID</label><input className="input" value={cid} onChange={(e) => set({ cid: e.target.value })} /></div>
-          <div><label className="label">SOT <span className="text-slate-400">(para guardar)</span></label><input className="input" value={sot} onChange={(e) => set({ sot: e.target.value })} /></div>
         </div>
-      </div>
+      </Panel>
 
-      <div className="card !p-3 grid grid-cols-1 sm:grid-cols-3 gap-2">
+      <Panel id="marca" title={`Marca · modelo · servicio${marca ? " · " + (cat.marcas.find((m) => m.key === marca)?.label ?? "") : ""}`} grid>
         <div>
           <label className="label">Marca</label>
           <select className="input" value={marca} onChange={(e) => set({ marca: e.target.value, modelo: "" })}>
@@ -389,7 +404,7 @@ function GenerarPlantilla({ cat, setCat, services }: { cat: Catalog; setCat: (c:
         <p className="sm:col-span-3 text-xs text-slate-500">
           {elegidos.length ? `Se usan ${elegidos.length} fragmento(s): ${elegidos.map((x) => x.nombre).join(" · ")}` : "No hay fragmentos para esta combinación: créalos en «Fragmentos (editar)»."}
         </p>
-      </div>
+      </Panel>
 
       {varNames.some((n) => autoOf(n) !== undefined) && (
         <p className="text-xs text-slate-500">Se llenan solas con Cliente, Sede y CID: {varNames.filter((n) => autoOf(n) !== undefined).map((n) => `{${n}}`).join("  ")}</p>
@@ -407,10 +422,9 @@ function GenerarPlantilla({ cat, setCat, services }: { cat: Catalog; setCat: (c:
       <div className="flex flex-wrap gap-2">
         <button className="btn-secondary" onClick={() => void build()}>Vista previa</button>
         <button className="btn-secondary" onClick={() => void download()}>Descargar .txt</button>
-        <button className="btn-primary" onClick={() => void save()}>Guardar en el cliente</button>
       </div>
       {note && <p className="text-sm text-slate-600">{note}</p>}
-      {preview && <pre className="card !p-3 font-mono text-xs whitespace-pre-wrap max-h-96 overflow-y-auto">{preview}</pre>}
+      {preview && <PreviewBox text={preview} />}
     </div>
   );
 }
@@ -460,6 +474,37 @@ function VarField({ name, value, opciones, onChange, onOpciones }:
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+/** Bloque que se abre y se cierra con ^ (recuerda cómo lo dejaste). */
+function Panel({ id, title, grid, children }: { id: string; title: string; grid?: boolean; children: React.ReactNode }) {
+  const [open, setOpen] = usePersistentState(`plantillas.panel.${id}`, true);
+  return (
+    <div className="card !p-2">
+      <button type="button" className="flex w-full items-center justify-between text-left text-sm font-semibold text-slate-700" onClick={() => setOpen(!open)} aria-expanded={open}>
+        <span className="truncate">{title}</span><span className="px-2 text-slate-500">{open ? "^" : "v"}</span>
+      </button>
+      {open && <div className={`mt-2 ${grid ? "grid grid-cols-1 sm:grid-cols-3 gap-2" : "space-y-2"}`}>{children}</div>}
+    </div>
+  );
+}
+
+/** Vista previa: se abre/cierra con ^, se estira por cualquier lado con la esquina y se puede ampliar a toda la pantalla. */
+function PreviewBox({ text }: { text: string }) {
+  const [open, setOpen] = usePersistentState("plantillas.panel.preview", true);
+  const [full, setFull] = useState(false);
+  const body = (
+    <pre className={`font-mono text-xs whitespace-pre overflow-auto rounded border border-slate-200 bg-white/60 p-2 ${full ? "h-full" : "min-h-[8rem] h-72 w-full resize both max-w-full"}`}>{text}</pre>
+  );
+  return (
+    <div className={full ? "fixed inset-0 z-[90] flex flex-col gap-2 bg-white p-3" : "card !p-2"}>
+      <div className="flex items-center justify-between text-sm font-semibold text-slate-700">
+        <button type="button" className="flex-1 text-left" onClick={() => setOpen(!open)} aria-expanded={open}>Vista previa <span className="px-2 text-slate-500">{open ? "^" : "v"}</span></button>
+        <button type="button" className="btn-secondary !px-2 !py-0.5 text-xs" onClick={() => setFull(!full)}>{full ? "Reducir" : "Ampliar"}</button>
+      </div>
+      {(open || full) && (full ? <div className="min-h-0 flex-1">{body}</div> : <div className="mt-2 overflow-auto">{body}</div>)}
     </div>
   );
 }

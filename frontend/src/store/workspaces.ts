@@ -60,6 +60,8 @@ export interface WsOptions {
   clientData?: ClientInput;
   /** Si la persona confirma que es un cliente ya guardado (otra SOT/nombre), la ventana cambia a esos datos. */
   setClient?: (c: { sot: string; nombre: string }) => void;
+  /** Se llama después de «Guardar» a mano (p. ej. para guardar también un archivo generado en la carpeta del cliente). */
+  afterSave?: () => void | Promise<void>;
 }
 
 export interface VersionInfo { id: string; saved_at: string; saved_by: string; label: string }
@@ -416,11 +418,11 @@ export function useWorkspace(o: WsOptions): WsApi {
     dirty,
     saveQuiet,
     save: async () => {
-      if (!sot) { alert("Escribe primero la SOT para poder guardar."); return; }
+      if (!sot) { alert("Escribe primero los datos del cliente (SOT o CID) para poder guardar."); return; }
       const r = await askChoice("¿Guardar los datos del cliente?", `Se guarda todo lo de esta ventana (datos, textos y fotos) para la SOT ${sot}.`, [
         { id: "save", label: "Sí, guardar", kind: "primary" }, { id: "cancel", label: "Cancelar" },
       ]);
-      if (r === "save") await saveQuiet();
+      if (r === "save") { await saveQuiet(); try { await ref.current.afterSave?.(); } catch { /* ignorar */ } }
     },
     clear: async () => {
       if (!ref.current.clear) return;
