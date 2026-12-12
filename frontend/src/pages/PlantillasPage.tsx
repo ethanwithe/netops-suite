@@ -27,14 +27,14 @@ export default function PlantillasPage() {
   }, []);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-3">
       <div>
         <h2 className="page-title">Plantillas</h2>
         <p className="text-slate-500 text-sm">Genera la configuración de un cliente a partir de tus fragmentos; las {"{VARIABLES}"} se piden solas.</p>
       </div>
 
       <div className="flex gap-2">
-        <button className={tab === "generar" ? "btn-primary" : "btn-secondary"} onClick={() => setTab("generar")}>Generar y aplicar</button>
+        <button className={tab === "generar" ? "btn-primary" : "btn-secondary"} onClick={() => setTab("generar")}>Generar plantilla</button>
         <button className={tab === "crud" ? "btn-primary" : "btn-secondary"} onClick={() => setTab("crud")}>Fragmentos (editar)</button>
       </div>
 
@@ -351,25 +351,22 @@ function GenerarPlantilla({ cat, setCat, services }: { cat: Catalog; setCat: (c:
   }
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-2">
       <WorkspaceBar ws={ws} />
-      <div className="card space-y-3">
+      <div className="card !p-3 space-y-2">
         <div className="flex flex-wrap items-center gap-2">
           <ClientPicker onPick={(c) => void pickClient(c)} />
           <span className="text-xs text-slate-500">Elige un cliente guardado o escribe sus datos.</span>
         </div>
-        <div className="grid grid-cols-1 sm:grid-cols-[1fr_1fr_9rem] gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-[1fr_1fr_9rem_12rem] gap-2">
           <div><label className="label">Cliente</label><input className="input" value={cliente} onChange={(e) => set({ cliente: e.target.value })} /></div>
           <div><label className="label">Sede</label><input className="input" value={sede} onChange={(e) => set({ sede: e.target.value })} /></div>
           <div><label className="label">CID</label><input className="input" value={cid} onChange={(e) => set({ cid: e.target.value })} /></div>
-        </div>
-        <div className="sm:w-60">
-          <label className="label">SOT <span className="text-slate-400">(solo para guardar en el cliente)</span></label>
-          <input className="input" value={sot} onChange={(e) => set({ sot: e.target.value })} />
+          <div><label className="label">SOT <span className="text-slate-400">(para guardar)</span></label><input className="input" value={sot} onChange={(e) => set({ sot: e.target.value })} /></div>
         </div>
       </div>
 
-      <div className="card grid grid-cols-1 sm:grid-cols-3 gap-3">
+      <div className="card !p-3 grid grid-cols-1 sm:grid-cols-3 gap-2">
         <div>
           <label className="label">Marca</label>
           <select className="input" value={marca} onChange={(e) => set({ marca: e.target.value, modelo: "" })}>
@@ -398,7 +395,7 @@ function GenerarPlantilla({ cat, setCat, services }: { cat: Catalog; setCat: (c:
         <p className="text-xs text-slate-500">Se llenan solas con Cliente, Sede y CID: {varNames.filter((n) => autoOf(n) !== undefined).map((n) => `{${n}}`).join("  ")}</p>
       )}
       {varNames.some((n) => autoOf(n) === undefined) && (
-        <div className="card grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div className="card !p-3 grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-x-2 gap-y-1">
           {varNames.filter((n) => autoOf(n) === undefined).map((name) => (
             <VarField key={name} name={name} value={vars[name] || ""} opciones={cat.opciones?.[name] ?? []}
               onChange={(v) => set({ vars: { ...vars, [name]: v } })}
@@ -413,7 +410,7 @@ function GenerarPlantilla({ cat, setCat, services }: { cat: Catalog; setCat: (c:
         <button className="btn-primary" onClick={() => void save()}>Guardar en el cliente</button>
       </div>
       {note && <p className="text-sm text-slate-600">{note}</p>}
-      {preview && <pre className="card font-mono text-xs whitespace-pre-wrap max-h-96 overflow-y-auto">{preview}</pre>}
+      {preview && <pre className="card !p-3 font-mono text-xs whitespace-pre-wrap max-h-96 overflow-y-auto">{preview}</pre>}
     </div>
   );
 }
