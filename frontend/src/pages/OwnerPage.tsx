@@ -186,6 +186,26 @@ function Detail({ t, onChanged }: { t: Tenant; onChanged: () => void }) {
   const logoutUser = async (u: TUser) => {
     try { await api.post(`/owner/tenants/${t.id}/users/${u.id}/logout`); setMsg(`Sesiones de ${u.username} cerradas.`); } catch (e) { setMsg(apiErrorMessage(e, "No se pudo cerrar.")); }
   };
+  const setRole = async (u: TUser, role: string) => {
+    if (role === u.role) return;
+    if (!window.confirm(`¿Cambiar a ${u.username} de ${u.role} a ${role}?`)) { await load(); return; }
+    try { await api.post(`/owner/tenants/${t.id}/users/${u.id}/role`, { role }); setMsg(`${u.username} ahora es ${role}.`); await load(); onChanged(); }
+    catch (e) { setMsg(apiErrorMessage(e, "No se pudo cambiar el rol.")); await load(); }
+  };
+  const delTenant = async () => {
+    const typed = window.prompt(`Vas a ELIMINAR la contrata «${t.name}» y todos sus usuarios.\nPara confirmar escribe su nombre exacto:`);
+    if (typed === null) return;
+    try {
+      await api.delete(`/owner/tenants/${t.id}`, { data: { confirm: typed, with_data: false } });
+      onChanged();
+    } catch (e) {
+      const m = apiErrorMessage(e, "No se pudo eliminar.");
+      if (/cliente\(s\)/.test(m) && window.confirm(`${m}\n\n¿Borrar TAMBIÉN todos sus clientes y su trabajo guardado? No se puede deshacer.`)) {
+        try { await api.delete(`/owner/tenants/${t.id}`, { data: { confirm: typed, with_data: true } }); onChanged(); }
+        catch (e2) { setMsg(apiErrorMessage(e2, "No se pudo eliminar.")); }
+      } else setMsg(m);
+    }
+  };
   const logoutAll = async () => {
     if (!window.confirm(`¿Cerrar las sesiones de todos los usuarios de ${t.name}? Tendrán que iniciar sesión otra vez.`)) return;
     try { const r = await api.post<{ users: number }>(`/owner/tenants/${t.id}/logout-all`); setMsg(`Sesiones cerradas (${r.data.users} usuarios).`); } catch (e) { setMsg(apiErrorMessage(e, "No se pudo cerrar.")); }
@@ -195,6 +215,7 @@ function Detail({ t, onChanged }: { t: Tenant; onChanged: () => void }) {
       <License t={t} onDone={onChanged} />
       <div className="flex flex-wrap items-center gap-2 text-xs">
         <button className="btn-secondary text-xs" onClick={() => void logoutAll()}>Cerrar sesiones de toda la contrata</button>
+        <button className="text-xs text-red-600 hover:underline" onClick={() => void delTenant()}>Eliminar contrata…</button>
         {msg && <span className="text-slate-600">{msg}</span>}
       </div>
       <div>
@@ -203,7 +224,10 @@ function Detail({ t, onChanged }: { t: Tenant; onChanged: () => void }) {
           <thead><tr className="text-left text-slate-500"><th>Usuario</th><th>Rol</th><th>Clientes</th><th>Último acceso</th><th>Estado</th><th /></tr></thead>
           <tbody>{users.map((u) => (
             <tr key={u.id} className="border-t border-slate-100">
-              <td>{u.username}{u.full_name ? ` · ${u.full_name}` : ""}</td><td>{u.role}</td><td>{u.clients}</td>
+              <td>{u.username}{u.full_name ? ` · ${u.full_name}` : ""}</td>
+              <td><select className="input !w-28 !py-0.5 text-xs" value={u.role} onChange={(e) => void setRole(u, e.target.value)}>
+                <option value="superadmin">Superadmin</option><option value="admin">Admin</option><option value="user">Usuario</option>
+              </select></td><td>{u.clients}</td>
               <td>{u.last_login ? new Date(u.last_login).toLocaleString() : "nunca"}</td>
               <td className={u.active ? "text-emerald-600" : "text-red-600"}>{u.active ? "Activo" : "Desactivado"}</td>
               <td className="space-x-2 whitespace-nowrap text-right">

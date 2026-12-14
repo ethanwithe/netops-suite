@@ -386,3 +386,60 @@ def owner_announcement_get(_: models.User = Depends(owner_user), db: Session = D
     row = db.get(models.AppSetting, "announcement")
     v = (row.value if row else None) or {}
     return {"text": v.get("text", ""), "level": v.get("level", "info"), "active": bool(v.get("active"))}
+
+
+# ---------------------------------------------------------------- rol de un usuario y eliminar contrata
+class RoleIn(BaseModel):
+    role: str
+
+
+@router.post("/tenants/{tid}/users/{uid}/role")
+def tenant_user_role(tid: str, uid: str, p: RoleIn, actor: models.User = Depends(owner_user), db: Session = Depends(get_db)):
+    """Pasa a un usuario de la contrata a superadmin, admin o usuario."""
+    u = db.get(models.User, uid)
+    if not u or u.tenant_id != tid:
+        raise HTTPException(404, "El usuario no existe en esa contrata.")
+    if p.role not in security.ROLES:
+        raise HTTPException(400, "Rol no válido.")
+    if u.role == "superadmin" and p.role != "superadmin":
+        otros = db.query(models.User).filter(models.User.role == "superadmin", models.User.tenant_id == tid, models.User.id != u.id, models.User.active == True).count()  # noqa: E712
+        if otros == 0:
+            raise HTTPException(400, "Debe quedar al menos un superadmin activo en la contrata.")
+    if p.role != u.role:
+        old = u.role
+        u.role = p.role
+        u.token_version = (u.token_version or 0) + 1      # su sesión se renueva con el rol nuevo
+        db.commit()
+        log_activity(db, actor, "rol_cambiado", f"{u.username}: {old} -> {p.role}")
+    return _admin_row(u)
+
+
+class DeleteTenantIn(BaseModel):
+    confirm: str = ""           # hay que escribir el nombre exacto de la contrata
+    with_data: bool = False     # True = también borra sus clientes y trabajo guardado
+
+
+@router.delete("/tenants/{tid}")
+def delete_tenant(tid: str, p: DeleteTenantIn, actor: models.User = Depends(owner_user), db: Session = Depends(get_db)):
+    """Elimina una contrata con sus usuarios. Si tiene clientes, solo se borra con with_data=True (y escribiendo su nombre)."""
+    t = _tenant(db, tid)
+    if p.confirm.strip() != t.name:
+        raise HTTPException(400, "Escribe el nombre exacto de la contrata para confirmar.")
+    users = db.query(models.User).filter(models.User.tenant_id == t.id).all()
+    ids = [u.id for u in users]
+    cids = {r.client_id for r in db.query(models.ClientShare).filter(models.ClientShare.user_id.in_(ids)).all()} if ids else set()
+    if cids and not p.with_data:
+        raise HTTPException(409, f"La contrata tiene {len(cids)} cliente(s) con trabajo guardado. Confirma que también se borren, o desactívala en vez de eliminarla.")
+    for cid in cids:
+        db.query(models.WorkspaceVersion).filter(models.WorkspaceVersion.client_id == cid).delete()
+        db.query(models.UserWorkspace).filter(models.UserWorkspace.client_id == cid).delete()
+        db.query(models.ClientShare).filter(models.ClientShare.client_id == cid).delete()
+        db.query(models.Client).filter(models.Client.id == cid).delete()
+    name = t.name
+    for u in users:
+        db.delete(u)
+    db.query(models.TenantRequest).filter(models.TenantRequest.tenant_id == t.id).delete()
+    db.delete(t)
+    db.commit()
+    log_activity(db, actor, "contrata_eliminada", f"{name} ({len(users)} usuarios, {len(cids)} clientes)")
+    return {"ok": True, "usuarios": len(users), "clientes": len(cids)}
