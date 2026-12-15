@@ -1,5 +1,6 @@
 import { saveFile } from "../utils/saveFile";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useAuth } from "../store/auth";
 import { api, apiErrorMessage } from "../api/client";
 import ClientPicker from "../components/ClientPicker";
 import WorkspaceBar from "../components/WorkspaceBar";
@@ -47,6 +48,29 @@ export default function PlantillasPage() {
   );
 }
 
+/** Ventana pequeña para pedir un texto o confirmar: Enter acepta; Esc o clic afuera cancelan. */
+function SmallDialog({ dlg, onClose }: { dlg: { text: string; def: string; input: boolean; done: (v: string | null) => void }; onClose: () => void }) {
+  const [v, setV] = useState(dlg.def);
+  const fin = (r: string | null) => { onClose(); dlg.done(r); };
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => { if (e.key === "Escape") fin(null); };
+    document.addEventListener("keydown", k);
+    return () => document.removeEventListener("keydown", k);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  return (
+    <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/30 p-4 pt-[20vh]" onMouseDown={(e) => { if (e.target === e.currentTarget) fin(null); }}>
+      <div className="pop-solid w-full max-w-xs space-y-3 rounded-xl border p-4 shadow-xl">
+        <p className="text-sm text-slate-700">{dlg.text}</p>
+        {dlg.input && <input autoFocus className="input" value={v} onChange={(e) => setV(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") fin(v); }} />}
+        <div className="flex justify-end gap-2">
+          <button className="btn-secondary text-xs" onClick={() => fin(null)}>Cancelar</button>
+          <button className="btn-primary text-xs" onClick={() => fin(dlg.input ? v : "")}>{dlg.input ? "Aceptar" : "Sí"}</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 // ==================================================================
 function FragmentsCrud({ cat, setCat, services, setServices }:
   { cat: Catalog; setCat: (c: Catalog) => void; services: Service[]; setServices: (f: (p: Service[]) => Service[]) => void }) {
@@ -82,9 +106,23 @@ function FragmentsCrud({ cat, setCat, services, setServices }:
   const toggleModelo = (m: string) =>
     setDraft((d) => ({ ...d, modelos: d.modelos.includes(m) ? d.modelos.filter((x) => x !== m) : [...d.modelos, m] }));
 
-  async function ask(text: string, def = ""): Promise<string | null> {
-    const v = window.prompt(text, def);
-    return v === null ? null : v.trim();
+  // Ventana pequeña (en vez de la alerta del navegador): se cierra con clic afuera o Esc
+  const [dlg, setDlg] = useState<{ text: string; def: string; input: boolean; done: (v: string | null) => void } | null>(null);
+  const ask = (text: string, def = "") => new Promise<string | null>((res) => setDlg({ text, def, input: true, done: (v) => res(v === null ? null : v.trim()) }));
+  const yes = (text: string) => new Promise<boolean>((res) => setDlg({ text, def: "", input: false, done: (v) => res(v !== null) }));
+  const { me } = useAuth();
+  const isAdm = ["admin", "superadmin", "owner"].includes((me as { role?: string } | null)?.role ?? "");
+  const modelsRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!openModels) return;
+    const h = (e: MouseEvent) => { if (modelsRef.current && !modelsRef.current.contains(e.target as Node)) setOpenModels(false); };
+    const k = (e: KeyboardEvent) => { if (e.key === "Escape") setOpenModels(false); };
+    document.addEventListener("mousedown", h); document.addEventListener("keydown", k);
+    return () => { document.removeEventListener("mousedown", h); document.removeEventListener("keydown", k); };
+  }, [openModels]);
+  async function compartir(f: Fragment, todos: boolean) {
+    const r = await guard(() => api.put(`/templates/fragments/${f.id}/compartir`, { todos }));
+    if (r) { reload(); setMsg(todos ? "Ahora lo ven todos." : "Ahora es solo tuyo."); window.setTimeout(() => setMsg(""), 2500); }
   }
   async function guard<T>(fn: () => Promise<T>) {
     try { return await fn(); } catch (e) { alert(apiErrorMessage(e, "No se pudo completar.")); }
@@ -104,7 +142,7 @@ function FragmentsCrud({ cat, setCat, services, setServices }:
     if (r) setCat(r.data);
   }
   async function delMarca() {
-    if (!confirm(`¿Eliminar la marca '${marcaObj?.label}'? (Si tiene plantillas configuradas no se podrá).`)) return;
+    if (!(await yes(`¿Eliminar la marca '${marcaObj?.label}'? (Si tiene plantillas configuradas no se podrá).`))) return;
     const r = await guard(() => api.delete(`/templates/catalog/marca/${marca}`));
     if (r) { setCat(r.data); setMarca(""); newFrag(); }
   }
@@ -129,7 +167,7 @@ function FragmentsCrud({ cat, setCat, services, setServices }:
     }
   }
   async function delModelo(m: string) {
-    if (!confirm(`¿Quitar el modelo '${m}' de la lista?`)) return;
+    if (!(await yes(`¿Quitar el modelo '${m}' de la lista?`))) return;
     await saveModelos(modelosMarca.filter((x) => x !== m));
     setDraft((d) => ({ ...d, modelos: d.modelos.filter((x) => x !== m) }));
   }
@@ -164,7 +202,7 @@ function FragmentsCrud({ cat, setCat, services, setServices }:
     if (r) setServices((p) => p.map((x) => (x.clave === s.clave ? r.data : x)));
   }
   async function delServicio(s: Service) {
-    if (!confirm(`¿Quitar el servicio '${s.etiqueta}' de ${marcaObj?.label}?`)) return;
+    if (!(await yes(`¿Quitar el servicio '${s.etiqueta}' de ${marcaObj?.label}?`))) return;
     if (await setServiciosMarca((cat.servicios?.[marca] ?? []).filter((c) => c !== s.clave))) setDraft((d) => ({ ...d, servSel: d.servSel.filter((x) => x !== s.clave) }));
   }
 
@@ -180,7 +218,7 @@ function FragmentsCrud({ cat, setCat, services, setServices }:
     setMsg("Fragmento guardado."); window.setTimeout(() => setMsg(""), 2500);
   }
   async function del(f: Fragment) {
-    if (!confirm(`¿Eliminar '${f.nombre}'?`)) return;
+    if (!(await yes(`¿Eliminar '${f.nombre}'?`))) return;
     await api.delete(`/templates/fragments/${f.id}`);
     newFrag(); reload();
   }
@@ -189,6 +227,7 @@ function FragmentsCrud({ cat, setCat, services, setServices }:
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-[320px_1fr] gap-4 lg:gap-6">
+      {dlg && <SmallDialog dlg={dlg} onClose={() => setDlg(null)} />}
       <div className="space-y-3">
         <div>
           <label className="label">Marca</label>
@@ -208,6 +247,7 @@ function FragmentsCrud({ cat, setCat, services, setServices }:
               className={`w-full text-left px-3 py-2 text-sm hover:bg-slate-50 ${selected?.id === f.id ? "bg-brand-50" : ""}`}>
               <div className="font-medium text-slate-700">{f.nombre}</div>
               <div className="text-xs text-slate-400">{f.servicios.map((c) => services.find((s) => s.clave === c)?.etiqueta ?? c).join(", ")}</div>
+              {f.owner_id && <div className="text-xs text-amber-600">Solo {f.owner_name ?? "su autor"}</div>}
             </button>
           ))}
         </div>
@@ -220,7 +260,7 @@ function FragmentsCrud({ cat, setCat, services, setServices }:
           <input className="input" value={nombre} onChange={(e) => setDraft((d) => ({ ...d, nombre: e.target.value }))} />
         </div>
 
-        <div className="relative">
+        <div className="relative" ref={modelsRef}>
           <label className="label">Modelos compatibles</label>
           <button type="button" className="input flex items-center justify-between text-left" onClick={() => setOpenModels((o) => !o)}>
             <span className="truncate">{modelos.length ? modelos.join(", ") : "(todos / ninguno elegido)"}</span><span>▾</span>
@@ -271,6 +311,8 @@ function FragmentsCrud({ cat, setCat, services, setServices }:
         </div>
         <div className="flex items-center gap-2">
           <button className="btn-primary" onClick={save}>Guardar</button>
+          {selected && isAdm && selected.owner_id && <button className="btn-secondary" onClick={() => compartir(selected, true)}>Poner para todos</button>}
+          {selected && isAdm && !selected.owner_id && <button className="btn-secondary" onClick={() => compartir(selected, false)}>Solo yo</button>}
           {selected && <button className="btn-danger" onClick={() => del(selected)}>Eliminar</button>}
           {msg && <span className="text-sm text-emerald-600">{msg}</span>}
         </div>
@@ -486,8 +528,16 @@ function VarField({ name, value, opciones, onChange, onOpciones }:
       <button type="button" className="text-xs text-slate-500" onClick={() => setEd(null)}>Cancelar</button>
     </div>
   );
+  const boxRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const h = (e: MouseEvent) => { if (boxRef.current && !boxRef.current.contains(e.target as Node)) { setOpen(false); setEd(null); } };
+    const k = (e: KeyboardEvent) => { if (e.key === "Escape") { setOpen(false); setEd(null); } };
+    document.addEventListener("mousedown", h); document.addEventListener("keydown", k);
+    return () => { document.removeEventListener("mousedown", h); document.removeEventListener("keydown", k); };
+  }, [open]);
   return (
-    <div className="relative">
+    <div className="relative" ref={boxRef}>
       <label className="label">{name}</label>
       <div className="flex gap-1">
         <input className="input" value={value} onChange={(e) => onChange(e.target.value)} />

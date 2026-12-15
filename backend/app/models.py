@@ -39,6 +39,7 @@ class TemplateFragment(Base):
     servicios = Column(ARRAY(String).with_variant(JSON, "sqlite"), default=list)
     orden = Column(Integer, default=50)
     texto = Column(Text, nullable=False, default="")
+    owner_id = Column(String, nullable=True, index=True)   # None = para todos; si no, solo lo ve su autor (y los administradores)
     created_at = Column(DateTime, default=dt.datetime.utcnow)
     updated_at = Column(DateTime, default=dt.datetime.utcnow, onupdate=dt.datetime.utcnow)
 

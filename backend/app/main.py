@@ -116,6 +116,10 @@ def _ensure_columns() -> None:
     datos, las columnas nuevas que las bases de datos ya creadas no tienen.
     """
     insp = inspect(engine)
+    if "template_fragments" in insp.get_table_names():
+        if "owner_id" not in {c["name"] for c in insp.get_columns("template_fragments")}:
+            with engine.begin() as conn:
+                conn.execute(text("ALTER TABLE template_fragments ADD COLUMN owner_id VARCHAR"))
     if "photo_items" in insp.get_table_names():
         cols = {c["name"] for c in insp.get_columns("photo_items")}
         if "tipo" not in cols:

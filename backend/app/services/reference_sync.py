@@ -148,6 +148,8 @@ def apply(db, snap: dict, self_id: str) -> dict:
                     keep = {d[pk] for d in rows}
                     for old in db.query(M).all():
                         if getattr(old, pk) not in keep:
+                            if t == "template_fragments" and getattr(old, "owner_id", None):
+                                continue      # fragmento personal hecho en este equipo: no lo borra la nube
                             db.delete(old)
                     db.flush()
                     if t == "services":       # «clave» es única: si el id cambió se reemplaza la fila local
