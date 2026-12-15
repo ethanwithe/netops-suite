@@ -46,8 +46,9 @@ function moveItemTo(q: CkData, id: string, target: string, after: boolean): CkDa
 
 /** Edita todo el checklist: nombre, secciones, ítems (texto/foto + comando) y parámetros. */
 export default function ChecklistStructure({
-  type, onSave, onDelete, isSuper, onPublish, onSetBase, onRestore,
+  type, onSave, onDelete, isSuper, onPublish, onSetBase, onRestore, onDirty,
 }: {
+  onDirty?: (d: boolean) => void;
   type: CkType;
   onSave: (nombre: string, data: CkData) => Promise<void>;
   onDelete: () => Promise<void>;
@@ -63,6 +64,7 @@ export default function ChecklistStructure({
   // aviso de cambios sin guardar (y Ctrl+S para guardar)
   const [orig, setOrig] = useState(() => JSON.stringify([type.nombre, type.data]));
   const dirty = JSON.stringify([nombre.trim() || type.nombre, d]) !== orig;
+  useEffect(() => { onDirty?.(dirty); return () => onDirty?.(false); }, [dirty]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!dirty) return;
     const h = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ""; };

@@ -67,6 +67,31 @@ function Inner({ type }: { type: CkType }) {
   const { data } = type;
   const navigate = useNavigate();
   const [tab, setTab] = usePersistentState<"run" | "edit">(`checklist.tab.${type.id}`, "run");
+  const [dirtyEdit, setDirtyEdit] = useState(false);
+  // Alcance de los cambios hechos desde «Ejecutar»: solo yo, o (administradores) todos los usuarios
+  const [scope, setScope] = usePersistentState<"yo" | "todos">("checklist.scope", "yo");
+  const [structMsg, setStructMsg] = useState("");
+  async function editSections(next: CkData, okMsg: string) {
+    if (dirtyEdit && !confirm("Tienes cambios sin guardar en «Estructura (editar)» y se perderán. ¿Continuar?")) return;
+    try {
+      if (me?.is_admin && scope === "todos") await publishChecklistType(type.id, type.nombre, next);
+      else await updateChecklistType(type.id, type.nombre, next);
+      setStructMsg(okMsg + (me?.is_admin && scope === "todos" ? " (para todos)" : " (solo en tu cuenta)"));
+    } catch (e) { setStructMsg(apiErrorMessage(e, "No se pudo guardar el cambio.")); }
+    window.setTimeout(() => setStructMsg(""), 4000);
+  }
+  const moveSection = (i: number, d: number) => {
+    const j = i + d;
+    if (j < 0 || j >= type.data.sections.length) return;
+    const secs = type.data.sections.slice();
+    [secs[i], secs[j]] = [secs[j], secs[i]];
+    void editSections({ ...type.data, sections: secs }, "Sección movida");
+  };
+  const removeSection = (i: number) => {
+    const sec = type.data.sections[i];
+    if (!confirm(`¿Quitar la sección «${sec.titulo}» de este checklist?`)) return;
+    void editSections({ ...type.data, sections: type.data.sections.filter((_, k) => k !== i) }, "Sección quitada");
+  };
   const [s, setS] = usePersistentState<RunState>(`checklist.run.${type.id}`, () => freshRun(data));
 
   // Logo propio del CheckList (independiente del reporte fotográfico)
@@ -288,11 +313,23 @@ function Inner({ type }: { type: CkType }) {
 
       <div className="flex flex-wrap gap-2">
         <button className={tab === "run" ? "btn-primary" : "btn-secondary"} onClick={() => setTab("run")}>Ejecutar / Generar PDF</button>
-        <button className={tab === "edit" ? "btn-primary" : "btn-secondary"} onClick={() => setTab("edit")}>Estructura (editar)</button>
+        <button className={tab === "edit" ? "btn-primary" : "btn-secondary"} onClick={() => setTab("edit")}>Estructura (editar){dirtyEdit ? " •" : ""}</button>
+        {me?.is_admin && (
+          <label className="ml-auto flex items-center gap-1 text-xs text-slate-500" title="A quién se aplican los cambios de secciones hechos desde «Ejecutar»">
+            Cambios de secciones para:
+            <select className="input !w-auto !py-1 text-xs" value={scope} onChange={(e) => setScope(e.target.value as "yo" | "todos")}>
+              <option value="yo">Solo yo</option><option value="todos">Todos los usuarios</option>
+            </select>
+          </label>
+        )}
       </div>
 
-      {tab === "edit" ? (
+      {structMsg && <p className="text-sm text-emerald-600">{structMsg}</p>}
+      {dirtyEdit && tab !== "edit" && <p className="rounded bg-amber-50 px-3 py-1.5 text-xs text-amber-700">Tienes cambios sin guardar en «Estructura (editar)»: aún no se ven aquí. Vuelve y pulsa «Guardar cambios».</p>}
+
+      <div hidden={tab !== "edit"}>
         <ChecklistStructure
+          onDirty={setDirtyEdit}
           key={`${type.id}:${type.personal ? 1 : 0}:${JSON.stringify(type.data).length}`}
           type={type}
           isSuper={!!me?.is_admin}
@@ -302,7 +339,8 @@ function Inner({ type }: { type: CkType }) {
           onSave={async (nombre, d) => { await updateChecklistType(type.id, nombre, d); }}
           onDelete={async () => { await deleteChecklistType(type.id); navigate("/checklist", { replace: true }); }}
         />
-      ) : (
+      </div>
+      {tab === "edit" ? null : (
         <>
           <div className="card space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -367,11 +405,14 @@ function Inner({ type }: { type: CkType }) {
           </div>
 
 
-          {data.sections.map((sec) => (
+          {data.sections.map((sec, si) => (
             <div key={sec.id} className="card space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="font-semibold text-slate-800">{sec.titulo}</h3>
-                <div className="flex gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button className="btn-secondary !px-2 !py-0.5 text-xs disabled:opacity-30" disabled={si === 0} title="Subir sección" onClick={() => moveSection(si, -1)}>↑</button>
+                  <button className="btn-secondary !px-2 !py-0.5 text-xs disabled:opacity-30" disabled={si === data.sections.length - 1} title="Bajar sección" onClick={() => moveSection(si, 1)}>↓</button>
+                  <button className="btn-secondary !px-2 !py-0.5 text-xs" title="Quitar esta sección del checklist" onClick={() => removeSection(si)}>✕ Quitar</button>
                   <label className="flex items-center gap-1 text-xs">
                     <input type="checkbox" checked={sec.items.every((i) => row(i.id).incluir)}
                       onChange={(e) => sec.items.forEach((i) => setRow(i.id, { incluir: e.target.checked }))} />
