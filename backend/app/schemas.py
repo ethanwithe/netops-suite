@@ -37,6 +37,8 @@ class FragmentUpdate(FragmentBase):
 
 class FragmentOut(FragmentBase):
     id: str
+    owner_id: Optional[str] = None
+    owner_name: Optional[str] = None
     class Config:
         from_attributes = True
 

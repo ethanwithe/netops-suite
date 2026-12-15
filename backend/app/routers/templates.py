@@ -138,50 +138,93 @@ def _frag_to_dict(f: models.TemplateFragment):
     }
 
 
+def _is_adm(user) -> bool:
+    return getattr(user, "role", "") in ("admin", "superadmin", "owner")
+
+
+def _frag_out(f, names: dict) -> dict:
+    d = schemas.FragmentOut.model_validate(f).model_dump()
+    d["owner_name"] = names.get(f.owner_id) if f.owner_id else None
+    return d
+
+
+def _can_see(f, user) -> bool:
+    return f.owner_id is None or f.owner_id == user.id or _is_adm(user)
+
+
+def _can_edit(f, user) -> bool:
+    return f.owner_id == user.id or _is_adm(user)
+
+
 @router.get("/fragments", response_model=list[schemas.FragmentOut])
-def list_fragments(marca: Optional[str] = None, servicio: Optional[str] = None, db: Session = Depends(get_db)):
-    key = f"fragments:{marca or ''}:{servicio or ''}"
-    cached = cache.get_json(key)
-    if cached is not None:
-        return cached
+def list_fragments(marca: Optional[str] = None, servicio: Optional[str] = None, user: models.User = Depends(current_user), db: Session = Depends(get_db)):
     q = db.query(models.TemplateFragment)
     if marca:
         q = q.filter(models.TemplateFragment.marca == marca)
-    items = q.order_by(models.TemplateFragment.orden).all()
+    items = [f for f in q.order_by(models.TemplateFragment.orden).all() if _can_see(f, user)]
     if servicio:
         items = [f for f in items if servicio in (f.servicios or [])]
-    cache.set_json(key, [schemas.FragmentOut.model_validate(r).model_dump() for r in items])
-    return items
+    ids = {f.owner_id for f in items if f.owner_id}
+    names = {u.id: u.username for u in db.query(models.User).filter(models.User.id.in_(ids))} if ids else {}
+    return [_frag_out(f, names) for f in items]
 
 
 @router.post("/fragments", response_model=schemas.FragmentOut)
-def create_fragment(payload: schemas.FragmentCreate, db: Session = Depends(get_db)):
-    frag = models.TemplateFragment(**payload.model_dump())
+def create_fragment(payload: schemas.FragmentCreate, user: models.User = Depends(current_user), db: Session = Depends(get_db)):
+    # El administrador crea para todos; un usuario normal crea el suyo (el administrador puede ponerlo para todos).
+    frag = models.TemplateFragment(**payload.model_dump(exclude={"owner_id", "owner_name"}), owner_id=None if _is_adm(user) else user.id)
     db.add(frag)
     db.commit()
     db.refresh(frag)
     cache.delete_prefix("fragments:")
-    return frag
+    return _frag_out(frag, {user.id: user.username})
 
 
 @router.put("/fragments/{frag_id}", response_model=schemas.FragmentOut)
-def update_fragment(frag_id: str, payload: schemas.FragmentUpdate, db: Session = Depends(get_db)):
-    frag = db.query(models.TemplateFragment).get(frag_id)
-    if not frag:
+def update_fragment(frag_id: str, payload: schemas.FragmentUpdate, user: models.User = Depends(current_user), db: Session = Depends(get_db)):
+    frag = db.get(models.TemplateFragment, frag_id)
+    if not frag or not _can_see(frag, user):
         raise HTTPException(404, "Fragmento no encontrado.")
-    for k, v in payload.model_dump().items():
+    if frag.owner_id is None and not _is_adm(user):
+        raise HTTPException(403, "Este fragmento es de todos: solo un administrador lo edita.")
+    for k, v in payload.model_dump(exclude={"owner_id", "owner_name"}).items():
         setattr(frag, k, v)
     db.commit()
     db.refresh(frag)
     cache.delete_prefix("fragments:")
-    return frag
+    return _frag_out(frag, {user.id: user.username})
+
+
+class ShareIn(_BM):
+    todos: bool = True
+
+
+@router.put("/fragments/{frag_id}/compartir", response_model=schemas.FragmentOut)
+def share_fragment(frag_id: str, p: ShareIn, user: models.User = Depends(current_user), db: Session = Depends(get_db)):
+    """Poner un fragmento para todos (solo administradores) o dejarlo solo para su autor / para quien lo pone."""
+    if not _is_adm(user):
+        raise HTTPException(403, "Solo un administrador puede poner un fragmento para todos.")
+    frag = db.get(models.TemplateFragment, frag_id)
+    if not frag:
+        raise HTTPException(404, "Fragmento no encontrado.")
+    if p.todos:
+        frag.owner_id = None
+    elif frag.owner_id is None:
+        frag.owner_id = user.id
+    db.commit()
+    db.refresh(frag)
+    cache.delete_prefix("fragments:")
+    names = {u.id: u.username for u in db.query(models.User).filter(models.User.id == frag.owner_id)} if frag.owner_id else {}
+    return _frag_out(frag, names)
 
 
 @router.delete("/fragments/{frag_id}")
-def delete_fragment(frag_id: str, db: Session = Depends(get_db)):
-    frag = db.query(models.TemplateFragment).get(frag_id)
-    if not frag:
+def delete_fragment(frag_id: str, user: models.User = Depends(current_user), db: Session = Depends(get_db)):
+    frag = db.get(models.TemplateFragment, frag_id)
+    if not frag or not _can_see(frag, user):
         raise HTTPException(404, "Fragmento no encontrado.")
+    if frag.owner_id is None and not _is_adm(user):
+        raise HTTPException(403, "Este fragmento es de todos: solo un administrador lo elimina.")
     db.delete(frag)
     db.commit()
     cache.delete_prefix("fragments:")

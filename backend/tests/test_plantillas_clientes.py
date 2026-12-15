@@ -79,3 +79,13 @@ def test_servicios_por_marca(client):
     assert client.put("/api/templates/catalog/servicios", json={"marca": m, "servicios": []}).status_code == 400
     client.delete("/api/templates/fragments/" + fr["id"])
     assert client.put("/api/templates/catalog/servicios", json={"marca": m, "servicios": []}).json()["servicios"][m] == []
+
+
+def test_fragmento_para_todos_o_solo_yo(client):
+    f = client.post("/api/templates/fragments", json={"nombre": "Prueba X", "marca": "cisco", "servicios": ["mra"], "texto": "hola"}).json()
+    assert f["owner_id"] is None                      # el admin crea para todos
+    r = client.put(f"/api/templates/fragments/{f['id']}/compartir", json={"todos": False}).json()
+    assert r["owner_id"] and r["owner_name"]
+    assert f["id"] in [x["id"] for x in client.get("/api/templates/fragments").json()]
+    r = client.put(f"/api/templates/fragments/{f['id']}/compartir", json={"todos": True}).json()
+    assert r["owner_id"] is None

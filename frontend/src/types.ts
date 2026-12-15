@@ -16,6 +16,8 @@ export interface Fragment {
   servicios: string[];
   orden: number;
   texto: string;
+  owner_id?: string | null;
+  owner_name?: string | null;
 }
 
 export interface ChecklistItem {
