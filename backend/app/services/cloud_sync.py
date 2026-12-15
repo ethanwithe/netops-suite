@@ -26,6 +26,7 @@ from urllib.parse import quote, unquote
 from typing import Any, Optional
 
 import httpx
+from sqlalchemy.orm import defer
 
 from app import models
 from app.config import OUTPUTS_DIR, UPLOADS_DIR
@@ -37,7 +38,7 @@ DATA = {"client": S.client_data, "workspace": S.ws_data, "checklist_copy": S.ck_
 ORDER = ("client", "workspace", "checklist_copy")
 PHOTO_RE = re.compile(r"(?<![A-Za-z0-9-])([0-9a-fA-F-]{32,36}\.(?:png|jpe?g|gif|webp))(?![A-Za-z0-9])", re.I)
 CYCLE_SECONDS = 10
-REF_EVERY = 60          # los datos de referencia (usuarios, logos, catálogos) se revisan como mucho cada minuto
+REF_EVERY = 30          # los datos de referencia (usuarios, logos, catálogos) se revisan como mucho cada 30 s
 _ref_at = [0.0]
 BATCH_OPS, BATCH_BYTES = 50, 6_000_000
 
@@ -454,11 +455,12 @@ def _local_changed(db, ent: str, row, t) -> bool:
 def _collect(db, user: models.User) -> list[tuple]:
     ids = [r[0] for r in db.query(models.ClientShare.client_id).filter(models.ClientShare.user_id == user.id)]
     out: list[tuple] = []
-    for c in db.query(models.Client).filter(models.Client.id.in_(ids)):
+    # Los contenidos pesados (JSON de cada ventana) no se leen en cada ciclo: solo se cargan, al tocarlos, los items que cambiaron.
+    for c in db.query(models.Client).options(defer(models.Client.datos), defer(models.Client.reportes)).filter(models.Client.id.in_(ids)):
         out.append(("client", c.id, c, c.version or 0, bool(c.deleted_at)))
-    for w in db.query(models.UserWorkspace).filter(models.UserWorkspace.client_id.in_(ids)):
+    for w in db.query(models.UserWorkspace).options(defer(models.UserWorkspace.state)).filter(models.UserWorkspace.client_id.in_(ids)):
         out.append(("workspace", S.ws_id(w.client_id, w.key), w, w.version or 0, False))
-    for k in db.query(models.ChecklistUserCopy).filter(models.ChecklistUserCopy.user_id == user.id):
+    for k in db.query(models.ChecklistUserCopy).options(defer(models.ChecklistUserCopy.data)).filter(models.ChecklistUserCopy.user_id == user.id):
         out.append(("checklist_copy", k.id, k, k.version or 0, False))
     out.sort(key=lambda x: ORDER.index(x[0]))
     return out

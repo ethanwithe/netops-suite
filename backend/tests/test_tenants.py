@@ -599,3 +599,20 @@ def test_fotos_por_carpeta_papelera_y_seleccion(client):
     assert client.post("/api/drive/files/trash", json={"client_id": cid, "names": [names[0]]}).json()["count"] == 1
     assert client.post("/api/drive/files/purge", json={"client_id": cid, "names": [names[0]]}).json()["count"] == 1
     assert client.get("/api/drive/list", params={"path": path}).json()["folders"][0]["name"] == "Fotos"
+
+
+def test_dueno_cambia_rol_y_elimina_contrata(client):
+    o = _owner(client)
+    n = "Contrata Borrable " + uuid.uuid4().hex[:5]
+    t = o.post("/api/owner/tenants", json={"name": n, "admin_username": "sa" + uuid.uuid4().hex[:6], "admin_password": "clave-larga-1"}).json()
+    nm = "u" + uuid.uuid4().hex[:7]
+    u = o.post(f"/api/owner/tenants/{t['id']}/users", json={"username": nm, "password": "clave-larga-1", "role": "user"}).json()
+    # pasar a superadmin y volver a usuario
+    assert o.post(f"/api/owner/tenants/{t['id']}/users/{u['id']}/role", json={"role": "superadmin"}).json()["role"] == "superadmin"
+    assert o.post(f"/api/owner/tenants/{t['id']}/users/{u['id']}/role", json={"role": "jefe"}).status_code == 400
+    assert o.post(f"/api/owner/tenants/{t['id']}/users/{u['id']}/role", json={"role": "user"}).json()["role"] == "user"
+    # eliminar: pide el nombre exacto
+    assert o.request("DELETE", f"/api/owner/tenants/{t['id']}", json={"confirm": "otro"}).status_code == 400
+    r = o.request("DELETE", f"/api/owner/tenants/{t['id']}", json={"confirm": n})
+    assert r.status_code == 200 and r.json()["usuarios"] == 2
+    assert all(x["id"] != t["id"] for x in o.get("/api/owner/dashboard").json()["tenants"])
