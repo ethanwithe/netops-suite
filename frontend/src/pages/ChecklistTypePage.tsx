@@ -42,6 +42,9 @@ interface RunState {
   vlan?: string;
   params: Record<string, string>;
   rows: Record<string, Row>;
+  /** Solo para este cliente: secciones ocultas y orden propio (ids de sección). */
+  secHide?: string[];
+  secOrder?: string[];
 }
 
 const freshRun = (data: CkData): RunState => ({
@@ -69,9 +72,10 @@ function Inner({ type }: { type: CkType }) {
   const [tab, setTab] = usePersistentState<"run" | "edit">(`checklist.tab.${type.id}`, "run");
   const [dirtyEdit, setDirtyEdit] = useState(false);
   // Alcance de los cambios hechos desde «Ejecutar»: solo yo, o (administradores) todos los usuarios
-  const [scope, setScope] = usePersistentState<"yo" | "todos">("checklist.scope", "yo");
+  const [scope, setScope] = usePersistentState<"cliente" | "yo" | "todos">("checklist.scope2", "cliente");
   const [structMsg, setStructMsg] = useState("");
   async function editSections(next: CkData, okMsg: string) {
+    if (scope === "cliente") return;
     if (dirtyEdit && !confirm("Tienes cambios sin guardar en «Estructura (editar)» y se perderán. ¿Continuar?")) return;
     try {
       if (me?.is_admin && scope === "todos") await publishChecklistType(type.id, type.nombre, next);
@@ -81,18 +85,29 @@ function Inner({ type }: { type: CkType }) {
     window.setTimeout(() => setStructMsg(""), 4000);
   }
   const moveSection = (i: number, d: number) => {
+    const secs = vis.slice();
     const j = i + d;
-    if (j < 0 || j >= type.data.sections.length) return;
-    const secs = type.data.sections.slice();
+    if (j < 0 || j >= secs.length) return;
     [secs[i], secs[j]] = [secs[j], secs[i]];
-    void editSections({ ...type.data, sections: secs }, "Sección movida");
+    if (scope === "cliente") { setS((p) => ({ ...p, secOrder: secs.map((x) => x.id) })); return; }
+    void editSections({ ...type.data, sections: secs.concat(type.data.sections.filter((x) => !secs.some((y) => y.id === x.id))) }, "Sección movida");
   };
   const removeSection = (i: number) => {
-    const sec = type.data.sections[i];
-    if (!confirm(`¿Quitar la sección «${sec.titulo}» de este checklist?`)) return;
-    void editSections({ ...type.data, sections: type.data.sections.filter((_, k) => k !== i) }, "Sección quitada");
+    const sec = vis[i];
+    if (!confirm(`¿Quitar la sección «${sec.titulo}»${scope === "cliente" ? " solo de este cliente" : ""}?`)) return;
+    if (scope === "cliente") { setS((p) => ({ ...p, secHide: [...(p.secHide ?? []), sec.id] })); return; }
+    void editSections({ ...type.data, sections: type.data.sections.filter((x) => x.id !== sec.id) }, "Sección quitada");
   };
   const [s, setS] = usePersistentState<RunState>(`checklist.run.${type.id}`, () => freshRun(data));
+  // Secciones que se ven en este reporte: orden propio del cliente (si lo hay) y sin las ocultas solo para él
+  const vis = useMemo(() => {
+    const ord = s.secOrder ?? [];
+    const base = [...data.sections].sort((a, b) => {
+      const ia = ord.indexOf(a.id), ib = ord.indexOf(b.id);
+      return (ia < 0 ? 1e6 : ia) - (ib < 0 ? 1e6 : ib);
+    });
+    return base.filter((x) => !(s.secHide ?? []).includes(x.id));
+  }, [data.sections, s.secOrder, s.secHide]);
 
   // Logo propio del CheckList (independiente del reporte fotográfico)
   const [logo, setLogo] = usePersistentState<LogoSel>("checklist.logo", NO_LOGO);
@@ -253,7 +268,7 @@ function Inner({ type }: { type: CkType }) {
 
   // ---------------- PDF ----------------
   async function generate(kind: "pdf" | "docx" = "pdf") {
-    const sections = data.sections
+    const sections = vis
       .map((sec) => ({
         titulo: sec.titulo,
         items: sec.items
@@ -314,14 +329,18 @@ function Inner({ type }: { type: CkType }) {
       <div className="flex flex-wrap gap-2">
         <button className={tab === "run" ? "btn-primary" : "btn-secondary"} onClick={() => setTab("run")}>Ejecutar / Generar PDF</button>
         <button className={tab === "edit" ? "btn-primary" : "btn-secondary"} onClick={() => setTab("edit")}>Estructura (editar){dirtyEdit ? " •" : ""}</button>
-        {me?.is_admin && (
-          <label className="ml-auto flex items-center gap-1 text-xs text-slate-500" title="A quién se aplican los cambios de secciones hechos desde «Ejecutar»">
-            Cambios de secciones para:
-            <select className="input !w-auto !py-1 text-xs" value={scope} onChange={(e) => setScope(e.target.value as "yo" | "todos")}>
-              <option value="yo">Solo yo</option><option value="todos">Todos los usuarios</option>
-            </select>
-          </label>
-        )}
+        <label className="ml-auto flex items-center gap-1 text-xs text-slate-500" title="A quién se aplican los cambios de secciones hechos desde «Ejecutar»">
+          Quitar / mover secciones para:
+          <select className="input !w-auto !py-1 text-xs" value={me?.is_admin || scope !== "todos" ? scope : "cliente"} onChange={(e) => setScope(e.target.value as "cliente" | "yo" | "todos")}>
+            <option value="cliente">Solo este cliente</option>
+            <option value="yo">Todos mis clientes (solo yo)</option>
+            {me?.is_admin && <option value="todos">Todos los usuarios</option>}
+          </select>
+          {((s.secHide?.length ?? 0) > 0 || (s.secOrder?.length ?? 0) > 0) && (
+            <button type="button" className="btn-secondary !px-2 !py-0.5 text-xs" title="Vuelve a mostrar las secciones y el orden del checklist para este cliente"
+              onClick={() => setS((p) => ({ ...p, secHide: [], secOrder: [] }))}>Restaurar secciones de este cliente</button>
+          )}
+        </label>
       </div>
 
       {structMsg && <p className="text-sm text-emerald-600">{structMsg}</p>}
@@ -405,13 +424,13 @@ function Inner({ type }: { type: CkType }) {
           </div>
 
 
-          {data.sections.map((sec, si) => (
+          {vis.map((sec, si) => (
             <div key={sec.id} className="card space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="font-semibold text-slate-800">{sec.titulo}</h3>
                 <div className="flex flex-wrap items-center gap-2">
                   <button className="btn-secondary !px-2 !py-0.5 text-xs disabled:opacity-30" disabled={si === 0} title="Subir sección" onClick={() => moveSection(si, -1)}>↑</button>
-                  <button className="btn-secondary !px-2 !py-0.5 text-xs disabled:opacity-30" disabled={si === data.sections.length - 1} title="Bajar sección" onClick={() => moveSection(si, 1)}>↓</button>
+                  <button className="btn-secondary !px-2 !py-0.5 text-xs disabled:opacity-30" disabled={si === vis.length - 1} title="Bajar sección" onClick={() => moveSection(si, 1)}>↓</button>
                   <button className="btn-secondary !px-2 !py-0.5 text-xs" title="Quitar esta sección del checklist" onClick={() => removeSection(si)}>✕ Quitar</button>
                   <label className="flex items-center gap-1 text-xs">
                     <input type="checkbox" checked={sec.items.every((i) => row(i.id).incluir)}
